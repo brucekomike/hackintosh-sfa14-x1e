@@ -172,7 +172,7 @@ index c9c57cb..65da4b1 100644
  struct RamFile {
      bool     used;
 diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-index d28fcb3..e9048f8 100644
+index d28fcb3..38f86b1 100644
 --- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 +++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 @@ -654,6 +654,7 @@ private:
@@ -183,7 +183,248 @@ index d28fcb3..e9048f8 100644
      IOLock *fScanoutLock = nullptr;
      uint32_t *fSwCursor = nullptr;   // cropped premultiplied BGRA cursor (up to 128x128)
      uint32_t fSwCursorW = 0, fSwCursorH = 0;
-@@ -4966,6 +4967,20 @@ bool XnuDisplay::start(IOService *provider)
+@@ -1348,6 +1349,203 @@ static void x1eEdpInitLocked(volatile uint8_t *base)
+     }
+ }
+ 
++// ---------------------------------------------------------------------------
++// Acer SFA14-11 PMIC LPG PWM backlight backend (SPMI PMIC Arbiter v7)
++// Verified live from Fedora DT + /sys/kernel/debug/pwm:
++//   /proc/device-tree/backlight -> pwms = <&pm8550_pwm 3 500000>, levels 30..255
++//   spmi@c42d000/pmic@1/pwm (qcom,pm8550-pwm / qcom,pm8350c-pwm): ch3 = 0xEB00
++//   PPID = (SID=1 << 8) | PID=0xEB = 0x1EB
++// ---------------------------------------------------------------------------
++static constexpr uint64_t kX1ESpmiCorePhys   = 0x0C400000ULL;
++static constexpr uint64_t kX1ESpmiCnfgPhys   = 0x0C42D000ULL;
++static constexpr uint64_t kX1ESpmiObsvPhys   = 0x0C440000ULL;
++static constexpr uint64_t kX1ESpmiChnlsPhys  = 0x0C500000ULL;
++static constexpr uint32_t kX1EPm8550PwmCh3Ppid = 0x1EBu;
++static constexpr uint8_t  kX1ELpgSizeClkReg  = 0x41u;
++static constexpr uint8_t  kX1ELpgValLsbReg   = 0x44u;
++static constexpr uint8_t  kX1ELpgEnableReg   = 0x46u;
++static constexpr uint8_t  kX1ELpgSyncReg     = 0x47u;
++
++static bool     gX1EUsePmicPwm = false;
++static bool     gX1EPmicPwmProbed = false;
++static int      gX1EPwmApid = -1;
++static uint32_t gX1EPwmOwner = 0u;
++static uint16_t gX1EPwmMaxRaw = 511u;
++static bool     gX1ESfa14Detected = false;
++
++static bool x1eSpmiWaitDone(volatile uint32_t *statusReg, uint32_t *outSt)
++{
++    for (int i = 0; i < 50000; i++) {
++        uint32_t st = statusReg[0];
++        if (st & 1u) {
++            if (outSt) *outSt = st;
++            return (st & 0xEu) == 0u;
++        }
++    }
++    if (outSt) *outSt = statusReg[0];
++    return false;
++}
++
++static int x1eSpmiReadObs(volatile uint32_t *obsv, int apid, uint8_t reg, uint8_t *out, unsigned n, uint32_t *outSt)
++{
++    if (!obsv || apid < 0 || n == 0u || n > 4u) return -1;
++    volatile uint32_t *ch = obsv + (0x20u >> 2) * (uint32_t)apid;
++    uint32_t dummy = 0;
++    (void)x1eSpmiWaitDone(&ch[2], &dummy);
++    ch[0] = (1u << 27) | ((uint32_t)reg << 4) | (n - 1u);
++    __asm__ volatile("dsb sy" ::: "memory");
++    if (!x1eSpmiWaitDone(&ch[2], outSt)) return -1;
++    uint32_t lo = ch[6];
++    for (unsigned b = 0; b < n; b++)
++        out[b] = (uint8_t)(lo >> (8u * b));
++    return 0;
++}
++
++static int x1eSpmiWriteChnl(volatile uint32_t *chnls, int apid, uint8_t reg, const uint8_t *data, unsigned n, uint32_t *outSt)
++{
++    if (!chnls || apid < 0 || n == 0u || n > 4u) return -1;
++    // SPMI Arbiter v7 channel stride is 0x1000 bytes per APID (0x400000 / 1024)
++    volatile uint32_t *ch = chnls + (0x1000u >> 2) * (uint32_t)apid;
++    uint32_t dummy = 0;
++    (void)x1eSpmiWaitDone(&ch[2], &dummy);
++    uint32_t lo = 0u;
++    for (unsigned b = 0; b < n; b++)
++        lo |= ((uint32_t)data[b]) << (8u * b);
++    ch[4] = lo; // WDATA0 (+0x10)
++    __asm__ volatile("dsb sy" ::: "memory");
++    ch[0] = (0u << 27) | ((uint32_t)reg << 4) | (n - 1u); // EXT_WRITEL
++    __asm__ volatile("dsb sy" ::: "memory");
++    return x1eSpmiWaitDone(&ch[2], outSt) ? 0 : -1;
++}
++
++static bool x1ePmicPwmInitLocked()
++{
++    if (gX1EPmicPwmProbed) return gX1EUsePmicPwm;
++    gX1EPmicPwmProbed = true;
++
++    uint32_t blPmic = gX1ESfa14Detected ? 1u : 0u;
++    PE_parse_boot_argn("x1e-bl-pmic", &blPmic, sizeof(blPmic));
++    if (!blPmic) return false;
++
++    IODeviceMemory *coreMem = IODeviceMemory::withRange(kX1ESpmiCorePhys, 0x3000ULL);
++    IODeviceMemory *cnfgMem = IODeviceMemory::withRange(kX1ESpmiCnfgPhys, 0x4000ULL);
++    IODeviceMemory *obsvMem = IODeviceMemory::withRange(kX1ESpmiObsvPhys, 0x8000ULL);
++    IOMemoryMap *coreMap = coreMem ? coreMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
++    IOMemoryMap *cnfgMap = cnfgMem ? cnfgMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
++    IOMemoryMap *obsvMap = obsvMem ? obsvMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
++    if (coreMem) coreMem->release();
++    if (cnfgMem) cnfgMem->release();
++    if (obsvMem) obsvMem->release();
++
++    if (!coreMap || !cnfgMap || !obsvMap) {
++        IOLog("XnuDisplay: PMIC PWM failed to map SPMI core/cnfg/obsv\n");
++        if (coreMap) coreMap->release();
++        if (cnfgMap) cnfgMap->release();
++        if (obsvMap) obsvMap->release();
++        return false;
++    }
++
++    auto *core = reinterpret_cast<volatile uint32_t *>(coreMap->getVirtualAddress());
++    auto *cnfg = reinterpret_cast<volatile uint32_t *>(cnfgMap->getVirtualAddress());
++    auto *obsv = reinterpret_cast<volatile uint32_t *>(obsvMap->getVirtualAddress());
++
++    const uint32_t ver = core[0];
++    const uint32_t count = core[1] & 0x7FFu;
++    int found = -1;
++    uint32_t bestOwner = 8u;
++    for (uint32_t i = 0; i < count && i < 1024u; i++) {
++        uint32_t map = core[(0x2000u >> 2) + i];
++        if (map == 0u || ((map >> 8) & 0xFFFu) != kX1EPm8550PwmCh3Ppid) continue;
++        uint32_t owner = cnfg[i] & 7u;
++        if (found < 0 || (owner == 0u && bestOwner != 0u)) {
++            found = (int)i;
++            bestOwner = owner;
++        }
++    }
++
++    if (found < 0) {
++        IOLog("XnuDisplay: PMIC PWM PPID %#x not found (spmi ver=%#x cnt=%u)\n",
++              kX1EPm8550PwmCh3Ppid, ver, count);
++        coreMap->release();
++        cnfgMap->release();
++        obsvMap->release();
++        return false;
++    }
++
++    uint8_t typ = 0, sub = 0, szClk = 0, en = 0, val[2] = {0, 0};
++    uint32_t st = 0;
++    (void)x1eSpmiReadObs(obsv, found, 0x04u, &typ, 1u, &st);
++    (void)x1eSpmiReadObs(obsv, found, 0x05u, &sub, 1u, &st);
++    (void)x1eSpmiReadObs(obsv, found, kX1ELpgSizeClkReg, &szClk, 1u, &st);
++    (void)x1eSpmiReadObs(obsv, found, kX1ELpgEnableReg, &en, 1u, &st);
++    int rrc = x1eSpmiReadObs(obsv, found, kX1ELpgValLsbReg, val, 2u, &st);
++
++    coreMap->release();
++    cnfgMap->release();
++    obsvMap->release();
++
++    uint16_t bootRaw = (uint16_t)val[0] | ((uint16_t)val[1] << 8);
++    gX1EPwmApid = found;
++    gX1EPwmOwner = bestOwner;
++    gX1EPwmMaxRaw = (bootRaw > 511u) ? 32767u : 511u;
++    gX1EBrightnessMaxRaw = gX1EPwmMaxRaw;
++    if (rrc == 0 && bootRaw > 0u && bootRaw <= gX1EPwmMaxRaw) {
++        gX1EBrightnessRaw = bootRaw;
++        gX1EBrightnessSavedRaw = bootRaw;
++        gX1EBrightnessPct = (int)(((uint32_t)bootRaw * 100u + (gX1EPwmMaxRaw / 2u)) / gX1EPwmMaxRaw);
++    }
++    gX1EUsePmicPwm = true;
++    IOLog("XnuDisplay: PMIC LPG PWM ready (spmi ver=%#x ppid=%#x apid=%d owner=%u type=%#x sub=%#x szClk=%#x en=%#x bootRaw=%u/%u)\n",
++          ver, kX1EPm8550PwmCh3Ppid, found, bestOwner, typ, sub, szClk, en, bootRaw, gX1EPwmMaxRaw);
++    return true;
++}
++
++static int x1ePmicPwmSetRawLocked(uint16_t raw, bool saveForWake, uint16_t *outRb, uint32_t *outSt)
++{
++    if (raw > gX1EPwmMaxRaw) raw = gX1EPwmMaxRaw;
++    // Enforce SFA14-11 minimum floor (~30/255 = ~11.8%) when non-zero so panel never goes completely black
++    const uint16_t minFloor = (uint16_t)((uint32_t)gX1EPwmMaxRaw * 30u / 255u);
++    uint16_t hwRaw = raw;
++    if (hwRaw > 0u && hwRaw < minFloor) hwRaw = minFloor;
++
++    const uint64_t chnlPagePhys = kX1ESpmiChnlsPhys + (uint64_t)gX1EPwmApid * 0x1000ULL;
++    IODeviceMemory *chMem = IODeviceMemory::withRange(chnlPagePhys, 0x1000ULL);
++    IODeviceMemory *obMem = IODeviceMemory::withRange(kX1ESpmiObsvPhys, 0x8000ULL);
++    IOMemoryMap *chMap = chMem ? chMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
++    IOMemoryMap *obMap = obMem ? obMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
++    if (chMem) chMem->release();
++    if (obMem) obMem->release();
++    if (!chMap || !obMap) {
++        if (chMap) chMap->release();
++        if (obMap) obMap->release();
++        return ENOMEM;
++    }
++
++    auto *ch = reinterpret_cast<volatile uint32_t *>(chMap->getVirtualAddress());
++    auto *obsv = reinterpret_cast<volatile uint32_t *>(obMap->getVirtualAddress());
++    uint8_t wb[2] = { (uint8_t)(hwRaw & 0xFFu), (uint8_t)((hwRaw >> 8) & 0xFFu) };
++    uint8_t syncByte = 0x01u;
++    uint32_t st = 0;
++    int rc = x1eSpmiWriteChnl(ch, 0, kX1ELpgValLsbReg, wb, 2u, &st);
++    if (rc == 0)
++        rc = x1eSpmiWriteChnl(ch, 0, kX1ELpgSyncReg, &syncByte, 1u, &st);
++    uint8_t rb[2] = {0, 0};
++    uint16_t readback = 0;
++    if (rc == 0 && x1eSpmiReadObs(obsv, gX1EPwmApid, kX1ELpgValLsbReg, rb, 2u, &st) == 0)
++        readback = (uint16_t)rb[0] | ((uint16_t)rb[1] << 8);
++    chMap->release();
++    obMap->release();
++
++    if (outRb) *outRb = readback;
++    if (outSt) *outSt = st;
++    if (rc == 0) {
++        gX1EBrightnessRaw = raw;
++        gX1EBrightnessPct = (int)(((uint32_t)raw * 100u + (gX1EPwmMaxRaw / 2u)) / gX1EPwmMaxRaw);
++        if (saveForWake && raw > 0u) gX1EBrightnessSavedRaw = raw;
++    }
++    return rc == 0 ? 0 : EIO;
++}
++
+ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
+ {
+     if (!gX1EBrightnessInited) {
+@@ -1355,6 +1553,14 @@ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
+             gX1EEdpAuxLock = IOLockAlloc();
+         if (gX1EEdpAuxLock)
+             IOLockLock(gX1EEdpAuxLock);
++        if (x1ePmicPwmInitLocked()) {
++            gX1EBrightnessInited = true;
++            if (gX1EEdpAuxLock)
++                IOLockUnlock(gX1EEdpAuxLock);
++            if (outRaw) *outRaw = gX1EBrightnessRaw;
++            if (outMaxRaw) *outMaxRaw = gX1EBrightnessMaxRaw;
++            return;
++        }
+         IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
+         if (edpMem) {
+             IOMemoryMap *edpMap = edpMem->map(kIOMapAnywhere | kIOMapInhibitCache);
+@@ -1382,6 +1588,21 @@ int x1eEdpSetRaw(uint16_t raw, bool saveForWake)
+     if (gX1EEdpAuxLock)
+         IOLockLock(gX1EEdpAuxLock);
+ 
++    if (x1ePmicPwmInitLocked()) {
++        uint16_t readback = 0;
++        uint32_t st = 0;
++        int prc = x1ePmicPwmSetRawLocked(raw, saveForWake, &readback, &st);
++        if (gX1EEdpAuxLock)
++            IOLockUnlock(gX1EEdpAuxLock);
++        char buf[192];
++        snprintf(buf, sizeof(buf), "pmic=0x%x apid=%d pct=%d raw=%u/%u readback=%u rc=%d st=0x%x",
++                 kX1EPm8550PwmCh3Ppid, gX1EPwmApid, gX1EBrightnessPct,
++                 (unsigned)raw, (unsigned)gX1EPwmMaxRaw, (unsigned)readback, prc, st);
++        display->setProperty("X1EOledBrightness", buf);
++        IOLog("XnuDisplay: SFA14 PMIC PWM brightness %s\n", buf);
++        return prc;
++    }
++
+     IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
+     if (!edpMem) {
+         if (gX1EEdpAuxLock) IOLockUnlock(gX1EEdpAuxLock);
+@@ -4966,6 +5187,21 @@ bool XnuDisplay::start(IOService *provider)
          IOLog("XnuDisplay: no 32-bit boot framebuffer (base %#lx depth %lu)\n", fVideo.v_baseAddr, fVideo.v_depth);
          return false;
      }
@@ -198,13 +439,14 @@ index d28fcb3..e9048f8 100644
 +        fVideo.v_height = 1600u;
 +        fVideo.v_rowBytes = 2560u * 4u;
 +        fSfa14Native2560 = true;
++        gX1ESfa14Detected = true;
 +        IOLog("XnuDisplay: SFA14 native 2560x1600 framebuffer enabled (base %#lx row %lu)\n",
 +              fVideo.v_baseAddr, fVideo.v_rowBytes);
 +    }
      IOMemoryDescriptor *memory = IOMemoryDescriptor::withPhysicalAddress(fVideo.v_baseAddr & ~3UL, fVideo.v_rowBytes * fVideo.v_height,
                                                                           kIODirectionInOut);
      if (memory) {
-@@ -4997,6 +5012,18 @@ bool XnuDisplay::start(IOService *provider)
+@@ -4997,6 +5233,18 @@ bool XnuDisplay::start(IOService *provider)
          fPanelWidth = 3024u;
          fPanelHeight = 1986u;
      }
@@ -223,7 +465,7 @@ index d28fcb3..e9048f8 100644
      IOLog("XnuDisplay: notch-mode=%u -> panel %ux%u (phys render %ux%u)\n",
            fNotchMode, fPanelWidth, fPanelHeight, fRenderWidth, fRenderHeight);
      fShadowSize = static_cast<size_t>(fRenderWidth) * static_cast<size_t>(fRenderHeight) * 4u;
-@@ -7766,6 +7793,44 @@ void XnuDisplay::initDpuVsync()
+@@ -7766,6 +8014,44 @@ void XnuDisplay::initDpuVsync()
                    c, cb, intfAct, fetchAct, top, rd(cb + 0x18u), rd(cb + 0x110u));
          }
      }
@@ -268,7 +510,7 @@ index d28fcb3..e9048f8 100644
      if (!fDpuVsyncActive) {
          IOLog("XnuDisplay: DPU ver=%#x no live INTF line counter found, beam sync off\n", mdpVer);
          OSSafeReleaseNULL(fDpuMap);
-@@ -10471,7 +10536,7 @@ bool XnuDisplay::createDisplayAttributes()
+@@ -10471,7 +10757,7 @@ bool XnuDisplay::createDisplayAttributes()
          if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
              break;
          if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
