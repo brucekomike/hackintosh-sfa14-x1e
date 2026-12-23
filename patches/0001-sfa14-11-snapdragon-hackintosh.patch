@@ -1,0 +1,229 @@
+diff --git a/config/unixnu.toml b/config/unixnu.toml
+index f81ed57..51b2581 100644
+--- a/config/unixnu.toml
++++ b/config/unixnu.toml
+@@ -1,4 +1,4 @@
+-# UniXNU boot menu for the Yoga Slim 7x. Copied to <ESP>/EFI/UniXNU/unixnu.toml by tools/deploy-esp.sh.
++# UniXNU boot menu for Acer Swift 14 AI (SFA14-11). Copied to <ESP>/EFI/UniXNU/unixnu.toml by tools/deploy-esp.sh.
+ version = 1
+ 
+ [boot]
+@@ -8,7 +8,7 @@ connect_all = true
+ default = "macos"
+ 
+ [ui]
+-title = "Snapdragon Hackintosh - Yoga Slim 7x"
++title = "Snapdragon Hackintosh - Acer SFA14-11"
+ theme = "oc-like"
+ console = "auto"
+ 
+@@ -17,40 +17,20 @@ path = "Drivers/DarwinBoot.efi"
+ connect = false
+ enabled = true
+ 
+-# Optional OV02C10 build only: append x1e-camera=3 to the chosen desktop entry to allow streaming.
+-# x1e-camera-auto and x1e-camera-opts are bring-up diagnostics (default 0).
+-# 26C60 CDSP diagnostics: x1e-cdsp=0, x1e-cdsp-fw selects the local firmware source.
+-# Experimental only, default off. x1e-gpu-raw=1 enables cross-ring dependency waits.
+-# Under load these waits can time out and reject a submission. Use a separate test entry.
+-# USB4 / Thunderbolt 4 (optional build with X1E_USB4=1 and locally extracted x1e-usb4-uc.bin):
+-# append x1e-usb4=7 to enable all three ports (bitmask 0/1/2); see docs/<lang>/install.md.
+-# Full desktop: native Adreno Metal (needs NativeAdrenoMetalV2.bundle installed), 90 Hz, Wi-Fi, BT, audio, battery.
+ [[entry]]
+ id = "macos"
+-title = "macOS 27 (90 Hz, native GPU)"
++title = "macOS 27 (60 Hz, native GPU, GOP scanout)"
+ type = "xnu"
+ path = "Payloads/kc-x1e.macho"
+-args = "-v vc-text=1 cpus=12 sheng-smp=1 rootauth=0 amfi_get_out_of_my_way=1 lp-sip0=2050 droidvm-display-hz=90 droidvm-timebase-hz=24000000 ca-free-wakeup=1 ca-triple-buffer=1 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond,/usr/libexec/dasd x1e-native-metal=1 x1e-fb-bgra=1 x1e-gpu-irq=1 x1e-gpu-dcvs=1 x1e-dpu-irq=1 x1e-dpu-flip=2 x1e-scale=1 x1e-gpu-va-gib=7 x1e-wifi-aj=0 x1e-wifi-irq=1 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-dpu-90hz=2 x1e-relbuf-info=1 x1e-surface-fence=1 x1e-gpu-preempt=3 x1e-hid-irq=2 x1e-cpufreq=3 x1e-memlat=1 x1e-batt=1 x1e-qrtr-probe=1 x1e-backlight=1 x1e-dpu-pcc=1 x1e-dpu-10bit=1 x1e-ssbs=1 x1e-touch-native=2 x1e-gpu-cboost=11 x1e-input-boost=1 x1e-gpu-2m-pages=1 x1e-ddr-bw-floor=1 x1e-gpu-slumber=0 x1e-gpu-dcvs-min=2 x1e-gpu-dcvs-swap-opp=6 x1e-gpu-bw-fix=1 x1e-gpu-llcc=1 x1e-gpu-pt-wb=1 x1e-gpu-actlr=0x303 x1e-iomfb-hwscale=1 x1e-awdl=1 x1e-bt-coex=1 x1e-awdl-dp=4 x1e-gpu-anim-opp=10"
++args = "-v vc-text=1 cpus=12 sheng-smp=1 rootauth=0 amfi_get_out_of_my_way=1 lp-sip0=2050 droidvm-display-hz=60 droidvm-timebase-hz=24000000 ca-free-wakeup=1 ca-triple-buffer=1 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond,/usr/libexec/dasd x1e-native-metal=1 x1e-fb-bgra=1 x1e-gpu-irq=1 x1e-gpu-dcvs=1 x1e-dpu-irq=1 x1e-dpu-flip=0 x1e-scale=1 x1e-gpu-va-gib=7 x1e-wifi-aj=0 x1e-wifi-irq=1 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-relbuf-info=1 x1e-surface-fence=1 x1e-gpu-preempt=3 x1e-hid-irq=2 x1e-cpufreq=3 x1e-memlat=1 x1e-batt=1 x1e-qrtr-probe=1 x1e-backlight=1 x1e-dpu-pcc=0 x1e-dpu-10bit=0 x1e-ssbs=1 x1e-gpu-cboost=11 x1e-input-boost=1 x1e-gpu-2m-pages=1 x1e-ddr-bw-floor=1 x1e-gpu-slumber=0 x1e-gpu-dcvs-min=2 x1e-gpu-dcvs-swap-opp=6 x1e-gpu-bw-fix=1 x1e-gpu-llcc=1 x1e-gpu-pt-wb=1 x1e-gpu-actlr=0x303 x1e-iomfb-hwscale=1 x1e-awdl=1 x1e-bt-coex=1 x1e-awdl-dp=4 x1e-gpu-anim-opp=10"
+ enabled = true
+ 
+-# Native GPU + USB-C external displays (any of the three ports, up to 2560x1600 144 Hz, USB touch monitors over one cable).
+-# Install x1e-dp0d and x1e-display-ready first (tools/stage1-kc/native-display/, see docs/<lang>/install.md section 8).
+-# x1e-boot-wdog=300 reboots if the desktop is not healthy within 5 minutes; x1e-display-ready disarms it.
+ [[entry]]
+-id = "macos-dp"
+-title = "macOS 27 (90 Hz, native GPU, USB-C displays)"
++id = "macos-flip"
++title = "macOS 27 (60 Hz, native GPU, DPU zero-copy flip)"
+ type = "xnu"
+ path = "Payloads/kc-x1e.macho"
+-args = "-v vc-text=1 cpus=12 sheng-smp=1 rootauth=0 amfi_get_out_of_my_way=1 lp-sip0=2050 droidvm-display-hz=90 droidvm-timebase-hz=24000000 ca-free-wakeup=1 ca-triple-buffer=1 x1e-panic-wait=25 x1e-boot-wdog=300 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond,/usr/libexec/dasd x1e-native-metal=1 x1e-fb-bgra=1 x1e-gpu-irq=1 x1e-gpu-dcvs=1 x1e-dpu-irq=2 x1e-ets=1 x1e-dpu-flip=2 x1e-scale=1 x1e-gpu-va-gib=7 x1e-wifi-aj=0 x1e-wifi-irq=1 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-dpu-90hz=2 x1e-relbuf-info=1 x1e-surface-fence=1 x1e-gpu-preempt=3 x1e-hid-irq=2 x1e-cpufreq=3 x1e-memlat=1 x1e-batt=1 x1e-qrtr-probe=1 x1e-backlight=1 x1e-dpu-pcc=1 x1e-dpu-10bit=1 x1e-ssbs=1 x1e-touch-native=2 x1e-gpu-cboost=11 x1e-input-boost=1 x1e-gpu-2m-pages=1 x1e-ddr-bw-floor=1 x1e-ext=2 x1e-gpu-dcvs-min=2 x1e-gpu-dcvs-swap-opp=6 x1e-gpu-bw-fix=1 x1e-gpu-llcc=1 x1e-gpu-pt-wb=1 x1e-gpu-actlr=0x303 x1e-dp-auto=3 x1e-awdl=1 x1e-bt-coex=1 x1e-awdl-dp=4 x1e-gpu-anim-opp=10 x1e-typec-pan=3"
+-enabled = true
+-
+-# First boot / fallback: CPU-rendered Metal, 60 Hz, fewer optional drivers.
+-[[entry]]
+-id = "macos-usb4"
+-title = "macOS 27 (90 Hz, native GPU, USB4/TB4 3-port)"
+-type = "xnu"
+-path = "Payloads/kc-x1e.macho"
+-args = "-v vc-text=1 cpus=12 sheng-smp=1 rootauth=0 amfi_get_out_of_my_way=1 lp-sip0=2050 droidvm-display-hz=90 droidvm-timebase-hz=24000000 ca-free-wakeup=1 ca-triple-buffer=1 x1e-panic-wait=25 x1e-boot-wdog=300 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond,/usr/libexec/dasd x1e-native-metal=1 x1e-fb-bgra=1 x1e-gpu-irq=1 x1e-gpu-dcvs=1 x1e-dpu-irq=2 x1e-ets=1 x1e-dpu-flip=2 x1e-scale=1 x1e-gpu-va-gib=7 x1e-wifi-aj=0 x1e-wifi-irq=1 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-dpu-90hz=2 x1e-relbuf-info=1 x1e-surface-fence=1 x1e-gpu-preempt=3 x1e-hid-irq=2 x1e-cpufreq=3 x1e-memlat=1 x1e-batt=1 x1e-qrtr-probe=1 x1e-backlight=1 x1e-dpu-pcc=1 x1e-dpu-10bit=1 x1e-ssbs=1 x1e-touch-native=2 x1e-gpu-cboost=11 x1e-input-boost=1 x1e-gpu-2m-pages=1 x1e-ddr-bw-floor=1 x1e-ext=2 x1e-gpu-dcvs-min=2 x1e-gpu-dcvs-swap-opp=6 x1e-gpu-bw-fix=1 x1e-gpu-llcc=1 x1e-gpu-pt-wb=1 x1e-gpu-actlr=0x303 x1e-dp-auto=3 x1e-awdl=1 x1e-bt-coex=1 x1e-awdl-dp=4 x1e-gpu-anim-opp=10 x1e-typec-pan=3 x1e-usb4=7"
++args = "-v vc-text=1 cpus=12 sheng-smp=1 rootauth=0 amfi_get_out_of_my_way=1 lp-sip0=2050 droidvm-display-hz=60 droidvm-timebase-hz=24000000 ca-free-wakeup=1 ca-triple-buffer=1 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond,/usr/libexec/dasd x1e-native-metal=1 x1e-fb-bgra=1 x1e-gpu-irq=1 x1e-gpu-dcvs=1 x1e-dpu-irq=1 x1e-dpu-flip=2 x1e-scale=1 x1e-gpu-va-gib=7 x1e-wifi-aj=0 x1e-wifi-irq=1 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-relbuf-info=1 x1e-surface-fence=1 x1e-gpu-preempt=3 x1e-hid-irq=2 x1e-cpufreq=3 x1e-memlat=1 x1e-batt=1 x1e-qrtr-probe=1 x1e-backlight=1 x1e-dpu-pcc=1 x1e-dpu-10bit=0 x1e-ssbs=1 x1e-gpu-cboost=11 x1e-input-boost=1 x1e-gpu-2m-pages=1 x1e-ddr-bw-floor=1 x1e-gpu-slumber=0 x1e-gpu-dcvs-min=2 x1e-gpu-dcvs-swap-opp=6 x1e-gpu-bw-fix=1 x1e-gpu-llcc=1 x1e-gpu-pt-wb=1 x1e-gpu-actlr=0x303 x1e-iomfb-hwscale=1 x1e-awdl=1 x1e-bt-coex=1 x1e-awdl-dp=4 x1e-gpu-anim-opp=10"
+ enabled = true
+ 
+ [[entry]]
+@@ -58,7 +38,7 @@ id = "macos-safe"
+ title = "macOS 27 (safe: CPU graphics, 60 Hz)"
+ type = "xnu"
+ path = "Payloads/kc-x1e.macho"
+-args = "-v vc-text=1 cpus=12 sheng-smp=1 rootauth=0 amfi_get_out_of_my_way=1 lp-sip0=2050 droidvm-display-hz=60 droidvm-timebase-hz=24000000 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond,/usr/libexec/dasd x1e-hid-irq=2 x1e-touch-native=2 x1e-batt=1 x1e-backlight=1 x1e-cpufreq=3"
++args = "-v vc-text=1 cpus=12 sheng-smp=1 rootauth=0 amfi_get_out_of_my_way=1 lp-sip0=2050 droidvm-display-hz=60 droidvm-timebase-hz=24000000 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond,/usr/libexec/dasd x1e-fb-bgra=1 x1e-hid-irq=2 x1e-batt=1 x1e-backlight=1 x1e-cpufreq=3"
+ enabled = true
+ 
+ [[entry]]
+diff --git a/tools/stage1-kc/build-kc-x1e.sh b/tools/stage1-kc/build-kc-x1e.sh
+index b57f1a9..88d76ff 100755
+--- a/tools/stage1-kc/build-kc-x1e.sh
++++ b/tools/stage1-kc/build-kc-x1e.sh
+@@ -30,7 +30,7 @@ if grep -q '^xnu ' /proc/modules 2>/dev/null; then
+ fi
+ 
+ [ -f "$KC27_BIN" ] || { echo "ERROR: missing Apple macOS 27 kernelcache at $KC27_BIN" >&2; exit 1; }
+-if [[ "${X1E_KC_PROFILE:-legacy}" == 26C60 ]]; then
++if [[ "${X1E_KC_PROFILE:-legacy}" == 26C60 && "${X1E_MACOS_BUILD:-}" != custom ]]; then
+   echo "96d4d0ca6f528aebf92d6ed4cd6c0abce454d044f85d0c89cb117187ff771c3c  $KC27_BIN" | sha256sum -c -
+ fi
+ mkdir -p "$WORK" "$OUT_EFI"
+@@ -748,7 +748,7 @@ gpu_fw_obj = gpu_probe_out / "gen70500_fw_blobs.o"
+ fw_specs = [
+     ("x1e_gmu_fw", Path("/lib/firmware/qcom/gen70500_gmu.bin")),
+     ("x1e_sqe_fw", Path("/lib/firmware/qcom/gen70500_sqe.fw")),
+-    ("x1e_zap_fw", Path("/lib/firmware/qcom/x1e80100/LENOVO/83ED/qcdxkmsuc8380.mbn")),
++    ("x1e_zap_fw", Path("/lib/firmware/qcom/x1e80100/ACER/SFA14-11/qcdxkmsuc8380.mbn")),
+ ]
+ if not gpu_fw_c.exists():
+     parts = ["#include <stdint.h>\n"]
+@@ -1121,7 +1121,7 @@ if [ "${WIFI_ADDON:-1}" = "1" ]; then
+   python3 -I "$ROOT/tools/stage5-wifi/make-wifi-addon.py" "${USB4_ADDON[@]}" "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.gpuaddon"
+   ADT_ADDON=(--addon)
+ fi
+-python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x802 --identity "${X1E_ADT_IDENTITY:-Mac17,11}" "${ADT_ADDON[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
++python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x802 --identity "${X1E_ADT_IDENTITY:-Mac17,11}" --display-gamut "${X1E_DISPLAY_GAMUT:-sRGB}" "${ADT_ADDON[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
+ llvm-nm -n --defined-only "$KC_KERNEL" > "$WORK/kc-x1e${KCONF_SUFFIX}.nm"
+ if [[ "$DARWIN_VERSION" == 27.3.0 ]]; then
+   verify_args=(--apple-kc "$KC27_BIN")
+diff --git a/tools/stage1-kc/native-cdsp/X1ECdspPas.h b/tools/stage1-kc/native-cdsp/X1ECdspPas.h
+index 726da34..ed556f6 100644
+--- a/tools/stage1-kc/native-cdsp/X1ECdspPas.h
++++ b/tools/stage1-kc/native-cdsp/X1ECdspPas.h
+@@ -92,7 +92,7 @@ static constexpr uint32_t kBitReady     = 1u << 1;
+ static constexpr uint32_t kBitHandover  = 1u << 2;
+ 
+ static constexpr const char *kFwGenericDir = "/private/var/firmware/qcom/x1e80100/generic";
+-static constexpr const char *kFw83edDir    = "/private/var/firmware/qcom/x1e80100/LENOVO/83ED";
++static constexpr const char *kFw83edDir    = "/private/var/firmware/qcom/x1e80100/ACER/SFA14-11";
+ 
+ enum Stage : int32_t {
+     StIdle     = 0,
+diff --git a/tools/stage1-kc/native-cdsp/X1ECdspService.cpp b/tools/stage1-kc/native-cdsp/X1ECdspService.cpp
+index 7050b47..5c7f2c2 100644
+--- a/tools/stage1-kc/native-cdsp/X1ECdspService.cpp
++++ b/tools/stage1-kc/native-cdsp/X1ECdspService.cpp
+@@ -53,9 +53,9 @@ static constexpr int32_t  kRootPdClientId    = 1;
+ 
+ static constexpr const char *kDspSearchDirs[] = {
+     "/usr/local/lib/dsp",
+-    "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp",
++    "/private/var/firmware/qcom/x1e80100/ACER/SFA14-11/dsp",
+     "/private/var/firmware/qcom/x1e80100/generic",
+-    "/private/var/firmware/qcom/x1e80100/LENOVO/83ED",
++    "/private/var/firmware/qcom/x1e80100/ACER/SFA14-11",
+ };
+ 
+ struct PendingInvoke {
+diff --git a/tools/stage1-kc/native-display/X1EAdspPas.h b/tools/stage1-kc/native-display/X1EAdspPas.h
+index f22eb6a..1b9cbd6 100644
+--- a/tools/stage1-kc/native-display/X1EAdspPas.h
++++ b/tools/stage1-kc/native-display/X1EAdspPas.h
+@@ -93,7 +93,7 @@ static constexpr uint32_t kBitReady     = 1u << 1;
+ static constexpr uint32_t kBitHandover  = 1u << 2;
+ static constexpr uint32_t kBitStopAck   = 1u << 3;
+ 
+-static constexpr const char *kDefaultFwDir = "/private/var/firmware/qcom/x1e80100/LENOVO/83ED";
++static constexpr const char *kDefaultFwDir = "/private/var/firmware/qcom/x1e80100/ACER/SFA14-11";
+ 
+ enum Stage : int32_t {
+     StIdle      = 0,
+diff --git a/tools/stage1-kc/native-display/X1EFastRpcCore.c b/tools/stage1-kc/native-display/X1EFastRpcCore.c
+index 68fa75d..048af57 100644
+--- a/tools/stage1-kc/native-display/X1EFastRpcCore.c
++++ b/tools/stage1-kc/native-display/X1EFastRpcCore.c
+@@ -437,7 +437,7 @@ uint32_t x1e_frpc_dispatch_reverse(const X1EAppsStdOps *ops,
+         const char *name = (const char *)ib[1].ptr;
+         const char *val_str = NULL;
+         if (strcmp(name, "ADSP_LIBRARY_PATH") == 0 || strcmp(name, "DSP_LIBRARY_PATH") == 0) {
+-            val_str = "/usr/local/lib/dsp;/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp";
++            val_str = "/usr/local/lib/dsp;/private/var/firmware/qcom/x1e80100/ACER/SFA14-11/dsp";
+         }
+         if (!val_str) {
+             if (ops->log_call) ops->log_call(ops->ctx, handle, 16u, sc, name, X1E_FRPC_AEE_ENOENT);
+diff --git a/tools/stage1-kc/native-display/X1EFastRpcStd.h b/tools/stage1-kc/native-display/X1EFastRpcStd.h
+index c9c57cb..65da4b1 100644
+--- a/tools/stage1-kc/native-display/X1EFastRpcStd.h
++++ b/tools/stage1-kc/native-display/X1EFastRpcStd.h
+@@ -52,7 +52,7 @@ static constexpr uint32_t kMaxRamFiles    = 1024u;
+ static constexpr uint32_t kMaxRamFileSize = 32768u;
+ static constexpr uint32_t kMaxDirEntries  = 512u;
+ 
+-static constexpr const char *kSensorFwRoot = "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/sensors";
++static constexpr const char *kSensorFwRoot = "/private/var/firmware/qcom/x1e80100/ACER/SFA14-11/sensors";
+ 
+ struct RamFile {
+     bool     used;
+diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
+index d28fcb3..e4c31da 100644
+--- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
++++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
+@@ -10471,7 +10471,7 @@ bool XnuDisplay::createDisplayAttributes()
+         if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
+             break;
+         if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
+-              attributes->setObject("Chromaticity", chromaticity) && attributes->setObject("DefaultColorSpaceIsSRGB", kOSBooleanFalse) &&
++              attributes->setObject("Chromaticity", chromaticity) && attributes->setObject("DefaultColorSpaceIsSRGB", kOSBooleanTrue) &&
+               attributes->setObject("DefaultWhitePoint", whitePoint) && attributes->setObject("SupportsStandby", kOSBooleanTrue) &&
+               appendNumber(attributes, "ContinuousFrequencySupport", 3) &&
+               appendNumber(attributes, "MaxHorizontalImageSize", fPanel ? 34u : (kWidthMM + 5) / 10) &&
+diff --git a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp b/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
+index 096267f..5274a78 100644
+--- a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
++++ b/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
+@@ -59,9 +59,9 @@ struct X1EDwc3Desc {
+ };
+ 
+ static constexpr X1EDwc3Desc kControllers[] = {
+-    { "usb-host0", 0x0A000000ULL, 1, 0x14A0u },
+-    { "usb-host1", 0x0A600000ULL, 2, 0x1420u },
+-    { "usb-host2", 0x0A800000ULL, 3, 0x1460u },
++    { "usb-host0", 0x0A200000ULL, 1, 0x14E0u },
++    { "usb-host1", 0x0A400000ULL, 2, 0x1400u },
++    { "usb-host2", 0x0A600000ULL, 3, 0x1420u },
+ };
+ #if X1E_USB4_HANDOFF
+ // 在创建守护线程和 nub 之前确定，本次启动内不再释放。
+diff --git a/tools/stage1-kc/native-video/X1EVpu33Engine.h b/tools/stage1-kc/native-video/X1EVpu33Engine.h
+index 83e9c34..edde200 100644
+--- a/tools/stage1-kc/native-video/X1EVpu33Engine.h
++++ b/tools/stage1-kc/native-video/X1EVpu33Engine.h
+@@ -41,7 +41,7 @@ void x1e_adsp_fw_close(void *handle);
+ namespace x1e_vpu33 {
+ 
+ static constexpr const char *kDefaultFwPath =
+-    "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/qcvss8380.mbn";
++    "/private/var/firmware/qcom/x1e80100/ACER/SFA14-11/qcvss8380.mbn";
+ 
+ static constexpr uint64_t kAppsSmmuPhys = 0x15000000ULL;
+ static constexpr uint64_t kAppsSmmuSize = 0x00100000ULL;
+diff --git a/tools/stage1-kernel/build_x1e_adt.py b/tools/stage1-kernel/build_x1e_adt.py
+index 2295c09..f82aedf 100644
+--- a/tools/stage1-kernel/build_x1e_adt.py
++++ b/tools/stage1-kernel/build_x1e_adt.py
+@@ -389,7 +389,7 @@ def build_adt(window_gib: int = 4, for_kc: bool = False, lp_sip0: int = 0, inclu
+             ("app-macho-architecture", cstr("arm64")),
+             ("artwork-device-idiom", cstr("mac")),
+             ("artwork-display-gamut", cstr(gamut_val)),
+-            ("ideal-screen-colorspace", cstr("P3A")),
++            ("ideal-screen-colorspace", cstr("sRGB" if gamut_val == "sRGB" else "P3A")),
+             ("artwork-dynamic-displaymode", cstr("0")),
+             ("framebuffer-identifier", cstr("0")),
+             ("chrome-identifier", cstr("0")),

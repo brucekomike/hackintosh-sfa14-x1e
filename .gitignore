@@ -1,0 +1,29 @@
+# macOS / editor clutter
+.DS_Store
+._*
+*.swp
+*.swo
+
+# Upstream cloned repos (tracked by commit SHA / patch files instead)
+upstream/
+
+# Large disk images, firmware blobs, and build outputs
+*.img
+*.dmg
+*.ipsw
+*.macho
+*.bin
+*.mbn
+*.elf
+*.fw
+build/
+out/
+dist/
+
+# Per-machine secrets & local logs (NEVER commit)
+machine.env
+config/machine.env
+xnu-klog-*.txt
+xnu-klog-*.raw
+*.ips
+*.tracev3

@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Patch an offline macOS 27 APFS Data volume inside mac.img on an Apple Silicon Mac:
+#   1. Disables CoreAnimation framebuffer/IOSurface compression & deep framebuffer
+#      (CAEnableFramebufferCompression=0, CAEnableIOSurfaceCompression=0, CAEnableDeepFramebuffer=0)
+#      in both /Library/Preferences/com.apple.windowserver.plist and .GlobalPreferences.plist
+#   2. Installs ad-hoc signed x1e-absentd into /usr/local/libexec/x1e-absentd (if provided)
+#   3. Copies Acer SFA14-11 Qualcomm firmware into /private/var/firmware/qcom/x1e80100/ACER/SFA14-11/ (if provided)
+#
+# Usage:
+#   ./scripts/patch-mac-img-data.sh [path/to/mac.img]
+#
+# Optional env vars:
+#   DATA_UUID       APFS Data volume UUID (auto-detected by Role/Name "Data" if unset)
+#   ABSENTD_BIN     Path to signed arm64 x1e-absentd binary (or auto-pulled via SFA14_HOST)
+#   ACER_FW_DIR     Path to local ACER/SFA14-11 firmware dir (or auto-pulled via SFA14_HOST)
+#   SFA14_HOST      SSH host alias to fetch x1e-absentd & firmware from (default: sfa14)
+set -euo pipefail
+
+IMG="${1:-$HOME/Workspace/probe/hackintosh/macvm-26C62/mac.img}"
+SFA14_HOST="${SFA14_HOST:-sfa14}"
+STAGE="/tmp/sfa14-data-stage-$$"
+MNT="/tmp/sfa14-mac-data-$$"
+
+[[ -f "$IMG" ]] || { echo "ERROR: missing disk image: $IMG" >&2; exit 1; }
+
+WHOLE_DISK=""
+cleanup() {
+  if [[ -d "$MNT" ]] && mount | grep -q " on $MNT "; then
+    sudo diskutil unmount force "$MNT" >/dev/null 2>&1 || true
+  fi
+  rmdir "$MNT" >/dev/null 2>&1 || true
+  if [[ -n "$WHOLE_DISK" ]]; then
+    hdiutil detach "$WHOLE_DISK" -force >/dev/null 2>&1 || true
+  fi
+  rm -rf "$STAGE"
+}
+trap cleanup EXIT
+
+mkdir -p "$STAGE/fw" "$MNT"
+
+if [[ -z "${ABSENTD_BIN:-}" ]]; then
+  if scp -q "${SFA14_HOST}:~/Snapdragon-Hackintosh/build/x1e-absentd" "$STAGE/x1e-absentd" 2>/dev/null; then
+    ABSENTD_BIN="$STAGE/x1e-absentd"
+  fi
+fi
+
+if [[ -z "${ACER_FW_DIR:-}" ]]; then
+  if scp -q "${SFA14_HOST}:/lib/firmware/qcom/x1e80100/ACER/SFA14-11/*" "$STAGE/fw/" 2>/dev/null; then
+    ACER_FW_DIR="$STAGE/fw"
+  fi
+fi
+
+WHOLE_DISK="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$IMG" | awk 'NR==1{print $1}')"
+echo "==> Attached $IMG -> $WHOLE_DISK"
+
+DATA_DEV="${DATA_UUID:-}"
+if [[ -z "$DATA_DEV" ]]; then
+  # Locate the APFS synthesized container backed by WHOLE_DISK and pick the Data volume
+  DATA_DEV="$(diskutil apfs list | awk -v raw="${WHOLE_DISK##*/}" '
+    /Physical Store / { in_target = ($0 ~ raw) }
+    in_target && /APFS Volume Disk \(Role\):/ && /\(Data\)/ { print $5; exit }
+  ')"
+fi
+
+[[ -n "$DATA_DEV" ]] || { echo "ERROR: could not auto-detect APFS Data volume for $WHOLE_DISK; set DATA_UUID=" >&2; diskutil apfs list; exit 1; }
+echo "==> Mounting Data volume $DATA_DEV at $MNT"
+
+sudo diskutil mount -mountPoint "$MNT" "$DATA_DEV"
+sudo diskutil enableOwnership "$MNT"
+
+echo "==> Writing CoreAnimation / WindowServer preferences..."
+for p in "$MNT/Library/Preferences/com.apple.windowserver" \
+         "$MNT/Library/Preferences/.GlobalPreferences"; do
+  sudo defaults write "$p" CAEnableFramebufferCompression -int 0
+  sudo defaults write "$p" CAEnableIOSurfaceCompression -int 0
+  sudo defaults write "$p" CAEnableDeepFramebuffer -int 0
+done
+sudo chmod 644 "$MNT/Library/Preferences/com.apple.windowserver.plist" \
+               "$MNT/Library/Preferences/.GlobalPreferences.plist"
+
+if [[ -n "${ABSENTD_BIN:-}" && -f "$ABSENTD_BIN" ]]; then
+  echo "==> Installing x1e-absentd..."
+  sudo mkdir -p "$MNT/usr/local/libexec"
+  sudo install -o root -g wheel -m 755 "$ABSENTD_BIN" "$MNT/usr/local/libexec/x1e-absentd"
+else
+  echo "==> Skipping x1e-absentd (not provided / could not fetch from $SFA14_HOST)"
+fi
+
+if [[ -n "${ACER_FW_DIR:-}" && -d "$ACER_FW_DIR" ]]; then
+  echo "==> Copying Acer SFA14-11 Qualcomm firmware..."
+  sudo mkdir -p "$MNT/private/var/firmware/qcom/x1e80100/ACER/SFA14-11"
+  sudo cp -f "$ACER_FW_DIR"/* "$MNT/private/var/firmware/qcom/x1e80100/ACER/SFA14-11/"
+  sudo chown -R root:wheel "$MNT/private/var/firmware"
+else
+  echo "==> Skipping Acer firmware (not provided / could not fetch from $SFA14_HOST)"
+fi
+
+echo "==> Verifying installed preferences & files:"
+defaults read "$MNT/Library/Preferences/com.apple.windowserver"
+defaults read "$MNT/Library/Preferences/.GlobalPreferences"
+ls -la "$MNT/usr/local/libexec/x1e-absentd" 2>/dev/null || true
+ls -la "$MNT/private/var/firmware/qcom/x1e80100/ACER/SFA14-11/" 2>/dev/null || true
+
+echo "==> Done! Now delta-sync to $SFA14_HOST:"
+echo "    rsync -av --inplace --progress \"$IMG\" ${SFA14_HOST}:~/mac.img"
