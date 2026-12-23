@@ -172,7 +172,7 @@ index c9c57cb..65da4b1 100644
  struct RamFile {
      bool     used;
 diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-index d28fcb3..8616124 100644
+index d28fcb3..a1dfe34 100644
 --- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 +++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 @@ -654,6 +654,7 @@ private:
@@ -183,7 +183,7 @@ index d28fcb3..8616124 100644
      IOLock *fScanoutLock = nullptr;
      uint32_t *fSwCursor = nullptr;   // cropped premultiplied BGRA cursor (up to 128x128)
      uint32_t fSwCursorW = 0, fSwCursorH = 0;
-@@ -1348,6 +1349,288 @@ static void x1eEdpInitLocked(volatile uint8_t *base)
+@@ -1348,6 +1349,308 @@ static void x1eEdpInitLocked(volatile uint8_t *base)
      }
  }
  
@@ -335,6 +335,26 @@ index d28fcb3..8616124 100644
 +    (void)x1eSpmiReadObs(obsv, found, kX1ELpgSyncReg, &sync, 1u, &st);
 +    const uint8_t szClk = r40[1];
 +
++    // Pre-load pm8550_pwm ch3 (0x1EB) to 50% (256/511) BEFORE muxing gpio8 -> func1 so boot never flashes blank.
++    if (val[0] == 0u && val[1] == 0u) {
++        const uint64_t pChPhys = kX1ESpmiChnlsPhys + (uint64_t)found * 0x1000ULL;
++        IODeviceMemory *pChMem = IODeviceMemory::withRange(pChPhys, 0x1000ULL);
++        IOMemoryMap *pChMap = pChMem ? pChMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
++        if (pChMem) pChMem->release();
++        if (pChMap) {
++            auto *pCh = reinterpret_cast<volatile uint32_t *>(pChMap->getVirtualAddress());
++            uint32_t pst = 0;
++            uint8_t cfg[4] = { 0x00u, 0x07u, 0x04u, 0x20u };
++            uint8_t midVal[2] = { 0x00u, 0x01u }; // 256/511 (~50%)
++            uint8_t enOn = 0x80u, syncOn = 0x01u;
++            (void)x1eSpmiWriteChnl(pCh, 0, 0x40u, cfg, 4u, &pst);
++            (void)x1eSpmiWriteChnl(pCh, 0, kX1ELpgValLsbReg, midVal, 2u, &pst);
++            (void)x1eSpmiWriteChnl(pCh, 0, kX1ELpgEnableReg, &enOn, 1u, &pst);
++            (void)x1eSpmiWriteChnl(pCh, 0, kX1ELpgSyncReg, &syncOn, 1u, &pst);
++            pChMap->release();
++            val[0] = 0x00u; val[1] = 0x01u;
++        }
++    }
 +    // Mux pm8550 gpio8 (PPID 0x18F) to func1 so the physical backlight pin connects to pm8550_pwm ch3.
 +    uint32_t muxGpio8 = 1u;
 +    PE_parse_boot_argn("x1e-bl-gpio8-mux", &muxGpio8, sizeof(muxGpio8));
@@ -472,7 +492,7 @@ index d28fcb3..8616124 100644
  void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
  {
      if (!gX1EBrightnessInited) {
-@@ -1355,6 +1638,14 @@ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
+@@ -1355,6 +1658,14 @@ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
              gX1EEdpAuxLock = IOLockAlloc();
          if (gX1EEdpAuxLock)
              IOLockLock(gX1EEdpAuxLock);
@@ -487,7 +507,7 @@ index d28fcb3..8616124 100644
          IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
          if (edpMem) {
              IOMemoryMap *edpMap = edpMem->map(kIOMapAnywhere | kIOMapInhibitCache);
-@@ -1382,6 +1673,29 @@ int x1eEdpSetRaw(uint16_t raw, bool saveForWake)
+@@ -1382,6 +1693,29 @@ int x1eEdpSetRaw(uint16_t raw, bool saveForWake)
      if (gX1EEdpAuxLock)
          IOLockLock(gX1EEdpAuxLock);
  
@@ -517,7 +537,7 @@ index d28fcb3..8616124 100644
      IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
      if (!edpMem) {
          if (gX1EEdpAuxLock) IOLockUnlock(gX1EEdpAuxLock);
-@@ -4966,6 +5280,21 @@ bool XnuDisplay::start(IOService *provider)
+@@ -4966,6 +5300,21 @@ bool XnuDisplay::start(IOService *provider)
          IOLog("XnuDisplay: no 32-bit boot framebuffer (base %#lx depth %lu)\n", fVideo.v_baseAddr, fVideo.v_depth);
          return false;
      }
@@ -539,7 +559,7 @@ index d28fcb3..8616124 100644
      IOMemoryDescriptor *memory = IOMemoryDescriptor::withPhysicalAddress(fVideo.v_baseAddr & ~3UL, fVideo.v_rowBytes * fVideo.v_height,
                                                                           kIODirectionInOut);
      if (memory) {
-@@ -4997,6 +5326,18 @@ bool XnuDisplay::start(IOService *provider)
+@@ -4997,6 +5346,18 @@ bool XnuDisplay::start(IOService *provider)
          fPanelWidth = 3024u;
          fPanelHeight = 1986u;
      }
@@ -558,7 +578,7 @@ index d28fcb3..8616124 100644
      IOLog("XnuDisplay: notch-mode=%u -> panel %ux%u (phys render %ux%u)\n",
            fNotchMode, fPanelWidth, fPanelHeight, fRenderWidth, fRenderHeight);
      fShadowSize = static_cast<size_t>(fRenderWidth) * static_cast<size_t>(fRenderHeight) * 4u;
-@@ -7766,6 +8107,44 @@ void XnuDisplay::initDpuVsync()
+@@ -7766,6 +8127,44 @@ void XnuDisplay::initDpuVsync()
                    c, cb, intfAct, fetchAct, top, rd(cb + 0x18u), rd(cb + 0x110u));
          }
      }
@@ -603,7 +623,7 @@ index d28fcb3..8616124 100644
      if (!fDpuVsyncActive) {
          IOLog("XnuDisplay: DPU ver=%#x no live INTF line counter found, beam sync off\n", mdpVer);
          OSSafeReleaseNULL(fDpuMap);
-@@ -10471,7 +10850,7 @@ bool XnuDisplay::createDisplayAttributes()
+@@ -10471,7 +10870,7 @@ bool XnuDisplay::createDisplayAttributes()
          if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
              break;
          if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
@@ -612,6 +632,19 @@ index d28fcb3..8616124 100644
                attributes->setObject("DefaultWhitePoint", whitePoint) && attributes->setObject("SupportsStandby", kOSBooleanTrue) &&
                appendNumber(attributes, "ContinuousFrequencySupport", 3) &&
                appendNumber(attributes, "MaxHorizontalImageSize", fPanel ? 34u : (kWidthMM + 5) / 10) &&
+diff --git a/tools/stage1-kc/native-input/SnapI2CHID/pointer.cpp b/tools/stage1-kc/native-input/SnapI2CHID/pointer.cpp
+index 45c04db..f8e498f 100644
+--- a/tools/stage1-kc/native-input/SnapI2CHID/pointer.cpp
++++ b/tools/stage1-kc/native-input/SnapI2CHID/pointer.cpp
+@@ -193,7 +193,7 @@ void SnapI2CHIDPointer::ptpFrame(void *ctx, const struct hid_ptp_contact *c, uin
+     self->fReleases += self->fTouching && !tips;
+     self->fTouching = tips != 0;
+     uint32_t mtButtons = buttons;
+-    if (self->fHandover && self->fEngine.l.buttons == 1u) {
++    if (self->fHandover && self->fEngine.l.buttons >= 1u) {
+         const bool separate = __atomic_load_n(&gX1EClickpadMode, __ATOMIC_ACQUIRE) != 0;
+         mtButtons = self->fClickpad.frame(buttons, confident, separate, [&](uint32_t mask) {
+             self->dispatchRelativePointerEvent(self->fNow, 0, 0, mask);
 diff --git a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp b/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
 index 096267f..5274a78 100644
 --- a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
