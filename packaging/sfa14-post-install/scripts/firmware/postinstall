@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+LOG="/var/log/sfa14-post-install.log"
+TARGET="${3:-/}"
+if [ "$TARGET" = "/" ]; then
+  PREFIX=""
+else
+  PREFIX="${TARGET%/}"
+fi
+
+log() {
+  printf '[%s] [firmware] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG"
+}
+
+FW_DIR="${PREFIX}/private/var/firmware/qcom/x1e80100/ACER/SFA14-11"
+if [ -d "$FW_DIR" ]; then
+  chown -R root:wheel "${PREFIX}/private/var/firmware"
+  find "$FW_DIR" -type f -exec chmod 644 {} +
+  find "$FW_DIR" -type d -exec chmod 755 {} +
+  COUNT="$(ls -1 "$FW_DIR" | wc -l | tr -d ' ')"
+  log "Installed ${COUNT} firmware file(s) in ${FW_DIR}"
+else
+  log "WARN: ${FW_DIR} not found after payload extraction."
+fi
+
+exit 0

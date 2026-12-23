@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-size: 13px; line-height: 1.45; color: #1d1d1f; }
+  h1 { font-size: 19px; font-weight: 600; margin-bottom: 8px; }
+  h2 { font-size: 14px; font-weight: 600; margin-top: 14px; margin-bottom: 4px; }
+  ul { margin-top: 4px; padding-left: 20px; }
+  li { margin-bottom: 4px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .note { background: #f5f5f7; border-left: 3px solid #34c759; padding: 8px 12px; margin-top: 12px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <h1>Post-Install Complete</h1>
+  <p>The selected Acer Swift 14 AI (SFA14-11) components have been installed and configured.</p>
+
+  <h2>Next steps</h2>
+  <ul>
+    <li><strong>Restart your Mac</strong> (or log out and back in) so WindowServer and CoreAnimation preferences take effect.</li>
+    <li>macOS automatic updates have been disabled in <code>/Library/Preferences/com.apple.SoftwareUpdate.plist</code> and <code>/Library/Preferences/com.apple.commerce.plist</code> to keep your matched kernel collection and trustcache intact.</li>
+    <li>Check the full installation log at <code>/var/log/sfa14-post-install.log</code> if you want to verify firmware, GPU bundles, or Wi-Fi daemon status.</li>
+  </ul>
+
+  <div class="note">
+    Tip: If you booted without the Wi-Fi kernel addon enabled, you can re-run this installer after booting with Wi-Fi enabled to set up <code>x1e-wpa_supplicant</code>.
+  </div>
+</body>
+</html>

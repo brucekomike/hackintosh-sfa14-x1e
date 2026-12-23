@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+
+LOG="/var/log/sfa14-post-install.log"
+TARGET="${3:-/}"
+if [ "$TARGET" = "/" ]; then
+  PREFIX=""
+else
+  PREFIX="${TARGET%/}"
+fi
+
+log() {
+  printf '[%s] [core] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG"
+}
+
+log "Applying CoreAnimation / WindowServer preferences..."
+PREF_DIR="${PREFIX}/Library/Preferences"
+mkdir -p "$PREF_DIR"
+for base in com.apple.windowserver .GlobalPreferences; do
+  plist="${PREF_DIR}/${base}"
+  /usr/bin/defaults write "$plist" CAEnableFramebufferCompression -int 0
+  /usr/bin/defaults write "$plist" CAEnableIOSurfaceCompression -int 0
+  /usr/bin/defaults write "$plist" CAEnableDeepFramebuffer -int 0
+  chmod 644 "${plist}.plist"
+  chown root:wheel "${plist}.plist"
+done
+
+log "Disabling macOS automatic updates..."
+SU_PLIST="${PREF_DIR}/com.apple.SoftwareUpdate"
+/usr/bin/defaults write "$SU_PLIST" AutomaticCheckEnabled -bool false
+/usr/bin/defaults write "$SU_PLIST" AutomaticDownload -bool false
+/usr/bin/defaults write "$SU_PLIST" AutomaticallyInstallMacOSUpdates -bool false
+/usr/bin/defaults write "$SU_PLIST" ConfigDataInstall -bool false
+/usr/bin/defaults write "$SU_PLIST" CriticalUpdateInstall -bool false
+chmod 644 "${SU_PLIST}.plist"
+chown root:wheel "${SU_PLIST}.plist"
+
+COMMERCE_PLIST="${PREF_DIR}/com.apple.commerce"
+/usr/bin/defaults write "$COMMERCE_PLIST" AutoUpdate -bool false
+/usr/bin/defaults write "$COMMERCE_PLIST" AutoUpdateRestartRequired -bool false
+chmod 644 "${COMMERCE_PLIST}.plist"
+chown root:wheel "${COMMERCE_PLIST}.plist"
+
+if [ -z "$PREFIX" ] && command -v softwareupdate >/dev/null 2>&1; then
+  /usr/sbin/softwareupdate --schedule off >>"$LOG" 2>&1 || true
+fi
+
+ABSENTD="${PREFIX}/usr/local/libexec/x1e-absentd"
+if [ -f "$ABSENTD" ]; then
+  chown root:wheel "$ABSENTD"
+  chmod 755 "$ABSENTD"
+  /usr/bin/codesign --force --sign - --timestamp=none "$ABSENTD" >>"$LOG" 2>&1 || true
+  log "Verified x1e-absentd at $ABSENTD"
+else
+  log "NOTE: x1e-absentd not present in payload (optional)."
+fi
+
+log "Core settings and auto-update disable complete."
+exit 0

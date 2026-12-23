@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+LOG="/var/log/sfa14-post-install.log"
+TARGET="${3:-/}"
+
+log() {
+  printf '[%s] [wifi] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG"
+}
+
+if [ "$TARGET" != "/" ]; then
+  log "Skipping live Wi-Fi sysctl install because target volume is ${TARGET} (not /)."
+  exit 0
+fi
+
+if /usr/sbin/sysctl -n debug.x1e_wifi_install >/dev/null 2>&1; then
+  WIFI_INST="$(mktemp /tmp/x1e-wifi-install.XXXXXX.sh)"
+  /usr/sbin/sysctl -b debug.x1e_wifi_install > "$WIFI_INST"
+  if sh "$WIFI_INST" >>"$LOG" 2>&1; then
+    log "Installed and started x1e-wpa_supplicant from kernel addon."
+  else
+    log "WARN: x1e-wpa_supplicant installer script returned non-zero (see $LOG)."
+  fi
+  rm -f "$WIFI_INST"
+else
+  log "NOTE: debug.x1e_wifi_install sysctl not present; boot with Wi-Fi addon enabled and re-run to install x1e-wpa_supplicant."
+fi
+
+exit 0
