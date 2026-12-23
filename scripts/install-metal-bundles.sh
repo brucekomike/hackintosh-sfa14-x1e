@@ -11,7 +11,8 @@ MNT="/tmp/macvm-data-$$"
 [[ -d "$XNU_CPU_BUNDLE" ]] || { echo "Missing $XNU_CPU_BUNDLE" >&2; exit 1; }
 [[ -d "$ADRENO_BUNDLE" ]] || { echo "Missing $ADRENO_BUNDLE" >&2; exit 1; }
 
-WHOLE_DISK="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$IMG" | awk 'NR==1{print $1}')"
+WHOLE_DISK="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$IMG" | awk '/GUID_partition_scheme/{print $1; exit}')"
+[[ -n "$WHOLE_DISK" ]] || { echo "ERROR: could not find GUID_partition_scheme disk for $IMG" >&2; exit 1; }
 echo "Attached $IMG -> $WHOLE_DISK"
 
 cleanup() {
