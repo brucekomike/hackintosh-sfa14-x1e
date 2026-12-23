@@ -1,0 +1,31 @@
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Ui.c b/package/UniXNUPkg/Library/UniXNULib/Ui.c
+index 30cbb96..bf51cdd 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Ui.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Ui.c
+@@ -667,6 +667,26 @@ UniXNUUiInit (
+     }
+ 
+     if (!EFI_ERROR (Status) && (Ui->Gop->Mode != NULL) && (Ui->Gop->Mode->Info != NULL)) {
++      UINT32 BestMode = Ui->Gop->Mode->Mode;
++      UINT64 BestPixels = (UINT64)Ui->Gop->Mode->Info->HorizontalResolution * (UINT64)Ui->Gop->Mode->Info->VerticalResolution;
++      for (UINT32 M = 0; M < Ui->Gop->Mode->MaxMode; M++) {
++        EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info = NULL;
++        UINTN InfoSize = 0;
++        if (!EFI_ERROR (Ui->Gop->QueryMode (Ui->Gop, M, &InfoSize, &Info)) && Info != NULL) {
++          if ((Info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor) ||
++              (Info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor)) {
++            UINT64 Pixels = (UINT64)Info->HorizontalResolution * (UINT64)Info->VerticalResolution;
++            if (Pixels > BestPixels) {
++              BestPixels = Pixels;
++              BestMode = M;
++            }
++          }
++          gBS->FreePool (Info);
++        }
++      }
++      if (BestMode != Ui->Gop->Mode->Mode) {
++        Ui->Gop->SetMode (Ui->Gop, BestMode);
++      }
+       Ui->Mode   = UniXNUUiGraphics;
+       Ui->Width  = Ui->Gop->Mode->Info->HorizontalResolution;
+       Ui->Height = Ui->Gop->Mode->Info->VerticalResolution;
