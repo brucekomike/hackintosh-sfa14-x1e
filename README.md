@@ -28,6 +28,7 @@ Built as a clean patchset and tooling layer on top of **[sqlsec/Snapdragon-Hacki
 - [scripts/apply-patches.sh](scripts/apply-patches.sh) — Applies both patches onto a `Snapdragon-Hackintosh` checkout and validates `unixnu.toml` length (`<= 1023` bytes)
 - [scripts/patch-mac-img-data.sh](scripts/patch-mac-img-data.sh) — Patches offline `mac.img` APFS Data volume on macOS (`CAEnable*` plists, `x1e-absentd`, Acer firmware)
 - [scripts/install-metal-bundles.sh](scripts/install-metal-bundles.sh) — Installs `NativeAdrenoMetalV2.bundle` + `XnuCpuMetal.bundle` into offline `mac.img`
+- [scripts/post-install-macos.sh](scripts/post-install-macos.sh) — Unified macOS post-install script (CoreAnimation prefs, disable auto-updates, install & start Wi-Fi `x1e-wpa_supplicant`, install `x1e-absentd`, status summary)
 - [scripts/probe_bk_a14.sh](scripts/probe_bk_a14.sh) — Read-only hardware inventory probe script
 - [docs/sfa14-11-install-guide.md](docs/sfa14-11-install-guide.md) — End-to-end build, install, and troubleshooting guide
 - [docs/hardware-inventory.md](docs/hardware-inventory.md) — Raw probed hardware & partition inventory
