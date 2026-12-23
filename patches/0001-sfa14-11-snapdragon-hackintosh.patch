@@ -172,7 +172,7 @@ index c9c57cb..65da4b1 100644
  struct RamFile {
      bool     used;
 diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-index d28fcb3..ec1085a 100644
+index d28fcb3..63d873f 100644
 --- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 +++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 @@ -654,6 +654,7 @@ private:
@@ -183,7 +183,7 @@ index d28fcb3..ec1085a 100644
      IOLock *fScanoutLock = nullptr;
      uint32_t *fSwCursor = nullptr;   // cropped premultiplied BGRA cursor (up to 128x128)
      uint32_t fSwCursorW = 0, fSwCursorH = 0;
-@@ -1348,6 +1349,221 @@ static void x1eEdpInitLocked(volatile uint8_t *base)
+@@ -1348,6 +1349,234 @@ static void x1eEdpInitLocked(volatile uint8_t *base)
      }
  }
  
@@ -315,13 +315,15 @@ index d28fcb3..ec1085a 100644
 +        return false;
 +    }
 +
-+    uint8_t typ = 0, sub = 0, szClk = 0, en = 0, val[2] = {0, 0};
++    uint8_t typ = 0, sub = 0, r40[4] = {0, 0, 0, 0}, val[2] = {0, 0}, en = 0, sync = 0;
 +    uint32_t st = 0;
 +    (void)x1eSpmiReadObs(obsv, found, 0x04u, &typ, 1u, &st);
 +    (void)x1eSpmiReadObs(obsv, found, 0x05u, &sub, 1u, &st);
-+    (void)x1eSpmiReadObs(obsv, found, kX1ELpgSizeClkReg, &szClk, 1u, &st);
-+    (void)x1eSpmiReadObs(obsv, found, kX1ELpgEnableReg, &en, 1u, &st);
++    (void)x1eSpmiReadObs(obsv, found, 0x40u, r40, 4u, &st);
 +    int rrc = x1eSpmiReadObs(obsv, found, kX1ELpgValLsbReg, val, 2u, &st);
++    (void)x1eSpmiReadObs(obsv, found, kX1ELpgEnableReg, &en, 1u, &st);
++    (void)x1eSpmiReadObs(obsv, found, kX1ELpgSyncReg, &sync, 1u, &st);
++    const uint8_t szClk = r40[1];
 +
 +    coreMap->release();
 +    cnfgMap->release();
@@ -343,8 +345,9 @@ index d28fcb3..ec1085a 100644
 +    }
 +    gX1EUsePmicPwm = true;
 +    snprintf(gX1EPmicInitBuf, sizeof(gX1EPmicInitBuf),
-+             "ver=%#x ppid=%#x apid=%d owner=%u type=%#x sub=%#x szClk=%#x en=%#x bootRaw=%u/%u",
-+             ver, kX1EPm8550PwmCh3Ppid, found, bestOwner, typ, sub, szClk, en, bootRaw, gX1EPwmMaxRaw);
++             "ver=%#x ppid=%#x apid=%d owner=%u type=%#x sub=%#x r40=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x boot=%u/%u",
++             ver, kX1EPm8550PwmCh3Ppid, found, bestOwner, typ, sub,
++             r40[0], r40[1], r40[2], r40[3], val[0], val[1], en, sync, bootRaw, gX1EPwmMaxRaw);
 +    if (gX1EDisplay)
 +        gX1EDisplay->setProperty("X1EPmicPwmInit", gX1EPmicInitBuf);
 +    IOLog("XnuDisplay: PMIC LPG PWM ready (%s)\n", gX1EPmicInitBuf);
@@ -377,12 +380,22 @@ index d28fcb3..ec1085a 100644
 +    uint8_t wb[2] = { (uint8_t)(hwRaw & 0xFFu), (uint8_t)((hwRaw >> 8) & 0xFFu) };
 +    uint8_t syncByte = 0x01u;
 +    uint32_t st = 0;
-+    int rc = x1eSpmiWriteChnl(ch, 0, kX1ELpgValLsbReg, wb, 2u, &st);
-+    if (rc == 0 && (gX1EPmicEnBefore & 0xC0u) != 0xC0u) {
-+        uint8_t enVal = (uint8_t)(gX1EPmicEnBefore | 0xC0u);
++    // Ensure PM8550/PM8350C LPG ch3 matches verified Fedora pwm-3 config:
++    // 0x40=0x00 (MODE_CTL), 0x41=0x07 (9-bit, 19.2 MHz), 0x42=0x04 (prediv=1, exp=4 -> 425834 ns),
++    // 0x43=0x20 (glitch removal), 0x44..0x45=VALUE, 0x46=0x80 (ENABLE_OUTPUT), 0x47=0x01 (SYNC).
++    static bool sLpgConfigured = false;
++    uint32_t forceCfg = 1u;
++    PE_parse_boot_argn("x1e-bl-pmic-cfg", &forceCfg, sizeof(forceCfg));
++    if (forceCfg && !sLpgConfigured) {
++        sLpgConfigured = true;
++        uint8_t cfg[4] = { 0x00u, 0x07u, 0x04u, 0x20u };
++        (void)x1eSpmiWriteChnl(ch, 0, 0x40u, cfg, 4u, &st);
++        uint8_t enVal = 0x80u;
 +        (void)x1eSpmiWriteChnl(ch, 0, kX1ELpgEnableReg, &enVal, 1u, &st);
 +        (void)x1eSpmiReadObs(obsv, gX1EPwmApid, kX1ELpgEnableReg, &gX1EPmicEnAfter, 1u, &st);
++        (void)x1eSpmiReadObs(obsv, gX1EPwmApid, kX1ELpgSizeClkReg, &gX1EPmicSzClk, 1u, &st);
 +    }
++    int rc = x1eSpmiWriteChnl(ch, 0, kX1ELpgValLsbReg, wb, 2u, &st);
 +    if (rc == 0)
 +        rc = x1eSpmiWriteChnl(ch, 0, kX1ELpgSyncReg, &syncByte, 1u, &st);
 +    uint8_t rb[2] = {0, 0};
@@ -405,7 +418,7 @@ index d28fcb3..ec1085a 100644
  void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
  {
      if (!gX1EBrightnessInited) {
-@@ -1355,6 +1571,14 @@ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
+@@ -1355,6 +1584,14 @@ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
              gX1EEdpAuxLock = IOLockAlloc();
          if (gX1EEdpAuxLock)
              IOLockLock(gX1EEdpAuxLock);
@@ -420,7 +433,7 @@ index d28fcb3..ec1085a 100644
          IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
          if (edpMem) {
              IOMemoryMap *edpMap = edpMem->map(kIOMapAnywhere | kIOMapInhibitCache);
-@@ -1382,6 +1606,27 @@ int x1eEdpSetRaw(uint16_t raw, bool saveForWake)
+@@ -1382,6 +1619,27 @@ int x1eEdpSetRaw(uint16_t raw, bool saveForWake)
      if (gX1EEdpAuxLock)
          IOLockLock(gX1EEdpAuxLock);
  
@@ -448,7 +461,7 @@ index d28fcb3..ec1085a 100644
      IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
      if (!edpMem) {
          if (gX1EEdpAuxLock) IOLockUnlock(gX1EEdpAuxLock);
-@@ -4966,6 +5211,21 @@ bool XnuDisplay::start(IOService *provider)
+@@ -4966,6 +5224,21 @@ bool XnuDisplay::start(IOService *provider)
          IOLog("XnuDisplay: no 32-bit boot framebuffer (base %#lx depth %lu)\n", fVideo.v_baseAddr, fVideo.v_depth);
          return false;
      }
@@ -470,7 +483,7 @@ index d28fcb3..ec1085a 100644
      IOMemoryDescriptor *memory = IOMemoryDescriptor::withPhysicalAddress(fVideo.v_baseAddr & ~3UL, fVideo.v_rowBytes * fVideo.v_height,
                                                                           kIODirectionInOut);
      if (memory) {
-@@ -4997,6 +5257,18 @@ bool XnuDisplay::start(IOService *provider)
+@@ -4997,6 +5270,18 @@ bool XnuDisplay::start(IOService *provider)
          fPanelWidth = 3024u;
          fPanelHeight = 1986u;
      }
@@ -489,7 +502,7 @@ index d28fcb3..ec1085a 100644
      IOLog("XnuDisplay: notch-mode=%u -> panel %ux%u (phys render %ux%u)\n",
            fNotchMode, fPanelWidth, fPanelHeight, fRenderWidth, fRenderHeight);
      fShadowSize = static_cast<size_t>(fRenderWidth) * static_cast<size_t>(fRenderHeight) * 4u;
-@@ -7766,6 +8038,44 @@ void XnuDisplay::initDpuVsync()
+@@ -7766,6 +8051,44 @@ void XnuDisplay::initDpuVsync()
                    c, cb, intfAct, fetchAct, top, rd(cb + 0x18u), rd(cb + 0x110u));
          }
      }
@@ -534,7 +547,7 @@ index d28fcb3..ec1085a 100644
      if (!fDpuVsyncActive) {
          IOLog("XnuDisplay: DPU ver=%#x no live INTF line counter found, beam sync off\n", mdpVer);
          OSSafeReleaseNULL(fDpuMap);
-@@ -10471,7 +10781,7 @@ bool XnuDisplay::createDisplayAttributes()
+@@ -10471,7 +10794,7 @@ bool XnuDisplay::createDisplayAttributes()
          if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
              break;
          if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
