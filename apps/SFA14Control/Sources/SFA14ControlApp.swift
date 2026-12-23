@@ -199,12 +199,10 @@ final class AppState: ObservableObject {
         cpuClusters = Shell.sysctlRead("debug.x1e_cpufreq_clusters")
     }
 
-    func applyPowerPreset(name: String, gov: Int, boost: Int, c0: Int? = nil, c1: Int? = nil, c2: Int? = nil) {
+    func applyPowerPreset(name: String, gov: Int, boost: Int, khz: Int? = nil) {
         var args = ["-w", "debug.x1e_input_boost=\(boost)", "debug.x1e_cpufreq_gov=\(gov)"]
-        if let c0 = c0, let c1 = c1, let c2 = c2 {
-            args.append("debug.x1e_cpufreq_c0_khz=\(c0)")
-            args.append("debug.x1e_cpufreq_c1_khz=\(c1)")
-            args.append("debug.x1e_cpufreq_c2_khz=\(c2)")
+        if let khz = khz {
+            args.append("debug.x1e_cpufreq_khz=\(khz)")
         }
         let (rc, out) = Shell.run("/usr/sbin/sysctl", args)
         powerMessage = rc == 0 ? "Applied preset: \(name)" : "Failed: \(out)"
@@ -373,10 +371,10 @@ struct ContentView: View {
                     state.applyPowerPreset(name: "Balanced (DVFS, no boost)", gov: 3, boost: 0)
                 }
                 Button("Cool / Quiet") {
-                    state.applyPowerPreset(name: "Cool / Quiet (1.92 GHz cap)", gov: 0, boost: 0, c0: 1920000, c1: 1920000, c2: 1440000)
+                    state.applyPowerPreset(name: "Cool / Quiet (1.92 GHz)", gov: 0, boost: 0, khz: 1920000)
                 }
                 Button("Power Saver") {
-                    state.applyPowerPreset(name: "Power Saver (1.19 GHz cap)", gov: 0, boost: 0, c0: 1190400, c1: 1190400, c2: 998400)
+                    state.applyPowerPreset(name: "Power Saver (1.19 GHz)", gov: 0, boost: 0, khz: 1190400)
                 }
             }
 
