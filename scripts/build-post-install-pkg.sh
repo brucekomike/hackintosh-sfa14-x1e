@@ -38,7 +38,7 @@ OUT_PKG="${OUT_PKG:-${REPO_ROOT}/build/SFA14-11-PostInstall-${PKG_VERSION}.pkg}"
 INCLUDE_GPU_BUNDLES="${INCLUDE_GPU_BUNDLES:-1}"
 INCLUDE_AUDIO="${INCLUDE_AUDIO:-1}"
 
-ACER_DRIVERS_DIR="${ACER_DRIVERS_DIR:-${REPO_ROOT}/../../sfa14/SFA14-11_Drivers}"
+ACER_DRIVERS_DIR="${ACER_DRIVERS_DIR:-${REPO_ROOT}/../sfa14/SFA14-11_Drivers}"
 XNU_CPU_BUNDLE="${XNU_CPU_BUNDLE:-${REPO_ROOT}/upstream/xnulinux/gpu/xnu-cpu-metal/dist/XnuCpuMetal.bundle}"
 ADRENO_BUNDLE="${ADRENO_BUNDLE:-$HOME/x1e-native-metal/build-bundle/NativeAdrenoMetalV2.bundle}"
 AUDIO_DRIVER="${AUDIO_DRIVER:-${REPO_ROOT}/build/stage5-audio/X1EAudio.driver}"

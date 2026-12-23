@@ -20,7 +20,7 @@ Based on [sqlsec/Snapdragon-Hackintosh](upstream/Snapdragon-Hackintosh/docs/en/i
 - [x] Run `stage0-pac-check` logic (**PASS**: `paca`/`pacg` on 12/12 CPUs, `QARMA5`, EL0 round-trip ok, no `arm64.nopauth`)
 - [x] Run `upstream/Snapdragon-Hackintosh/tools/board-info.py` (`SFA14-11 2.0`, `acer,swift-sfa14-11`, 3×4 clusters, NVMe `2646:501b`, eDP `2560x1600`)
 - [x] Collect & install ADSP/CDSP/IRIS firmware into `/lib/firmware/qcom/x1e80100/ACER/SFA14-11/` (`adsp` & `cdsp` running, battery `98%`)
-- [ ] Stage `qcdxkmsuc8380.mbn` (from `probe/sfa14/SFA14-11_Drivers/qcdx8380/`), `gen70500_gmu.bin`, `gen70500_sqe.fw`, and `WCN7850` / `qca` firmware for macOS build
+- [ ] Stage `qcdxkmsuc8380.mbn` (from `probe/hackintosh/sfa14/SFA14-11_Drivers/qcdx8380/`), `gen70500_gmu.bin`, `gen70500_sqe.fw`, and `WCN7850` / `qca` firmware for macOS build
 
 ## Phase 2 — Disk, System Image & Identity
 - [x] Shrink Fedora Btrfs `nvme0n1p3` to `200 GiB` and create adjacent `macOS` APFS (~`750.8 GiB`) + `iSC` (`501 MiB`) partitions

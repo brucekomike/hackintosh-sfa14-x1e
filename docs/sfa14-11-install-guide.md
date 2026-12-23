@@ -34,7 +34,7 @@ Ring buffer / safe NVMe bounds for `config/machine.env`:
 
 ## 2. Fedora Host Firmware Fixes (`sfa14`)
 
-From the extracted Acer driver package (`probe/sfa14/SFA14-11_Drivers/`), install DSP/GPU firmware into `/lib/firmware/qcom/x1e80100/ACER/SFA14-11/` (`0644 root:root`, then `restorecon`):
+From the extracted Acer driver package (`probe/hackintosh/sfa14/SFA14-11_Drivers/`), install DSP/GPU firmware into `/lib/firmware/qcom/x1e80100/ACER/SFA14-11/` (`0644 root:root`, then `restorecon`):
 
 - `qcadsp8380.mbn`, `adsp_dtbs.elf`, `adspr.jsn`, `adsps.jsn`, `adspua.jsn`, `battmgr.jsn`
 - `qccdsp8380.mbn`, `cdsp_dtbs.elf`, `cdspr.jsn`, `qcvss8380.mbn`, `qcdxkmsuc8380.mbn`
