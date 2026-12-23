@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+LOG="/var/log/sfa14-post-install.log"
+TARGET="${3:-/}"
+DEST="${TARGET%/}/Library/Audio/Plug-Ins/HAL/X1EAudio.driver"
+
+log() {
+  printf '[%s] [audio] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG"
+}
+
+if [ -d "$DEST" ]; then
+  chown -R root:wheel "$DEST"
+  chmod -R go-w "$DEST"
+  /usr/bin/codesign --force --sign - --timestamp=none "$DEST" >>"$LOG" 2>&1 || \
+    log "WARN: ad-hoc codesign failed for ${DEST} (see $LOG)."
+  log "Installed X1EAudio.driver at ${DEST}."
+else
+  log "WARN: ${DEST} not found after payload install."
+fi
+
+if [ "$TARGET" = "/" ]; then
+  /usr/bin/killall coreaudiod >>"$LOG" 2>&1 || true
+  log "Restarted coreaudiod."
+else
+  log "Skipping coreaudiod restart because target volume is ${TARGET} (not /)."
+fi
+
+exit 0
