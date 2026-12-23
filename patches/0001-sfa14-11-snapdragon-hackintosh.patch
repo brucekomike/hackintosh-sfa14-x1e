@@ -73,7 +73,7 @@ index f81ed57..51b2581 100644
  
  [[entry]]
 diff --git a/tools/stage1-kc/build-kc-x1e.sh b/tools/stage1-kc/build-kc-x1e.sh
-index b57f1a9..88d76ff 100755
+index b57f1a9..3cba451 100755
 --- a/tools/stage1-kc/build-kc-x1e.sh
 +++ b/tools/stage1-kc/build-kc-x1e.sh
 @@ -30,7 +30,7 @@ if grep -q '^xnu ' /proc/modules 2>/dev/null; then
@@ -99,7 +99,7 @@ index b57f1a9..88d76ff 100755
    ADT_ADDON=(--addon)
  fi
 -python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x802 --identity "${X1E_ADT_IDENTITY:-Mac17,11}" "${ADT_ADDON[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
-+python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x802 --identity "${X1E_ADT_IDENTITY:-Mac17,11}" --display-gamut "${X1E_DISPLAY_GAMUT:-sRGB}" "${ADT_ADDON[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
++python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x802 --identity "${X1E_ADT_IDENTITY:-Mac16,1}" --display-gamut "${X1E_DISPLAY_GAMUT:-sRGB}" "${ADT_ADDON[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
  llvm-nm -n --defined-only "$KC_KERNEL" > "$WORK/kc-x1e${KCONF_SUFFIX}.nm"
  if [[ "$DARWIN_VERSION" == 27.3.0 ]]; then
    verify_args=(--apple-kc "$KC27_BIN")
@@ -172,10 +172,29 @@ index c9c57cb..65da4b1 100644
  struct RamFile {
      bool     used;
 diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-index d28fcb3..e4c31da 100644
+index d28fcb3..83d0882 100644
 --- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 +++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-@@ -10471,7 +10471,7 @@ bool XnuDisplay::createDisplayAttributes()
+@@ -4997,6 +4997,18 @@ bool XnuDisplay::start(IOService *provider)
+         fPanelWidth = 3024u;
+         fPanelHeight = 1986u;
+     }
++    uint32_t cfgPanelW = 0, cfgPanelH = 0;
++    PE_parse_boot_argn("x1e-panel-w", &cfgPanelW, sizeof(cfgPanelW));
++    PE_parse_boot_argn("x1e-panel-h", &cfgPanelH, sizeof(cfgPanelH));
++    if (cfgPanelW >= 800u && cfgPanelW <= 4096u && cfgPanelH >= 600u && cfgPanelH <= 2560u) {
++        fPanelWidth = cfgPanelW;
++        fPanelHeight = cfgPanelH;
++    } else if (fRenderWidth == 1360u && fRenderHeight == 779u) {
++        // Acer SFA14-11 BOE 0x0a92 is 2560x1600 (16:10), while UEFI GOP hands off 1360x779.
++        // Report 1280x800 (exact 16:10) so macOS geometry matches the physical panel.
++        fPanelWidth = 1280u;
++        fPanelHeight = 800u;
++    }
+     IOLog("XnuDisplay: notch-mode=%u -> panel %ux%u (phys render %ux%u)\n",
+           fNotchMode, fPanelWidth, fPanelHeight, fRenderWidth, fRenderHeight);
+     fShadowSize = static_cast<size_t>(fRenderWidth) * static_cast<size_t>(fRenderHeight) * 4u;
+@@ -10471,7 +10483,7 @@ bool XnuDisplay::createDisplayAttributes()
          if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
              break;
          if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
@@ -214,6 +233,19 @@ index 83e9c34..edde200 100644
  
  static constexpr uint64_t kAppsSmmuPhys = 0x15000000ULL;
  static constexpr uint64_t kAppsSmmuSize = 0x00100000ULL;
+diff --git a/tools/stage1-kc/verify_26c60.py b/tools/stage1-kc/verify_26c60.py
+index e58cd4b..551b2ff 100644
+--- a/tools/stage1-kc/verify_26c60.py
++++ b/tools/stage1-kc/verify_26c60.py
+@@ -128,7 +128,7 @@ def main():
+         verify_loaded(kc, versions, args.loaded)
+     root, _ = parse_adt_node(Path(f"{args.kernel}.adt").read_bytes())
+     memory = root["children"]["chosen"]["children"]["memory-map"]["props"]
+-    if root["props"]["model"].rstrip(b"\0") != b"Mac17,11" or "RAMDisk" in memory:
++    if root["props"]["model"].rstrip(b"\0") not in (b"Mac17,11", b"Mac16,1") or "RAMDisk" in memory:
+         fail("Expected Mac17,11 desktop ADT")
+     if any(memory.get(key) != bytes(16) for key in ("TrustCache", "GpuAddon")):
+         fail("Missing desktop memory map placeholders")
 diff --git a/tools/stage1-kernel/build_x1e_adt.py b/tools/stage1-kernel/build_x1e_adt.py
 index 2295c09..f82aedf 100644
 --- a/tools/stage1-kernel/build_x1e_adt.py
