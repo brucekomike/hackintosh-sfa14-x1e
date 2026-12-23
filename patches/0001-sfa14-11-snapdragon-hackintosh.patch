@@ -172,7 +172,7 @@ index c9c57cb..65da4b1 100644
  struct RamFile {
      bool     used;
 diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-index d28fcb3..63d873f 100644
+index d28fcb3..8616124 100644
 --- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 +++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 @@ -654,6 +654,7 @@ private:
@@ -183,7 +183,7 @@ index d28fcb3..63d873f 100644
      IOLock *fScanoutLock = nullptr;
      uint32_t *fSwCursor = nullptr;   // cropped premultiplied BGRA cursor (up to 128x128)
      uint32_t fSwCursorW = 0, fSwCursorH = 0;
-@@ -1348,6 +1349,234 @@ static void x1eEdpInitLocked(volatile uint8_t *base)
+@@ -1348,6 +1349,288 @@ static void x1eEdpInitLocked(volatile uint8_t *base)
      }
  }
  
@@ -199,6 +199,7 @@ index d28fcb3..63d873f 100644
 +static constexpr uint64_t kX1ESpmiObsvPhys   = 0x0C440000ULL;
 +static constexpr uint64_t kX1ESpmiChnlsPhys  = 0x0C500000ULL;
 +static constexpr uint32_t kX1EPm8550PwmCh3Ppid = 0x1EBu;
++static constexpr uint32_t kX1EPm8550Gpio8Ppid  = 0x18Fu; // pm8550 gpio8 (0x8800 + 7*0x100) -> func1
 +static constexpr uint8_t  kX1ELpgSizeClkReg  = 0x41u;
 +static constexpr uint8_t  kX1ELpgValLsbReg   = 0x44u;
 +static constexpr uint8_t  kX1ELpgEnableReg   = 0x46u;
@@ -211,6 +212,7 @@ index d28fcb3..63d873f 100644
 +static uint16_t gX1EPwmMaxRaw = 511u;
 +static bool     gX1ESfa14Detected = false;
 +static char     gX1EPmicInitBuf[192] = {0};
++static char     gX1EPmicGpio8Buf[192] = {0};
 +static int32_t  gX1EPmicLastLogRb = -1000;
 +static uint8_t  gX1EPmicEnBefore = 0u;
 +static uint8_t  gX1EPmicEnAfter = 0u;
@@ -294,15 +296,23 @@ index d28fcb3..63d873f 100644
 +
 +    const uint32_t ver = core[0];
 +    const uint32_t count = core[1] & 0x7FFu;
-+    int found = -1;
-+    uint32_t bestOwner = 8u;
++    int found = -1, gpio8Apid = -1;
++    uint32_t bestOwner = 8u, gpio8Owner = 8u;
 +    for (uint32_t i = 0; i < count && i < 1024u; i++) {
 +        uint32_t map = core[(0x2000u >> 2) + i];
-+        if (map == 0u || ((map >> 8) & 0xFFFu) != kX1EPm8550PwmCh3Ppid) continue;
++        if (map == 0u) continue;
++        uint32_t ppid = (map >> 8) & 0xFFFu;
 +        uint32_t owner = cnfg[i] & 7u;
-+        if (found < 0 || (owner == 0u && bestOwner != 0u)) {
-+            found = (int)i;
-+            bestOwner = owner;
++        if (ppid == kX1EPm8550PwmCh3Ppid) {
++            if (found < 0 || (owner == 0u && bestOwner != 0u)) {
++                found = (int)i;
++                bestOwner = owner;
++            }
++        } else if (ppid == kX1EPm8550Gpio8Ppid) {
++            if (gpio8Apid < 0 || (owner == 0u && gpio8Owner != 0u)) {
++                gpio8Apid = (int)i;
++                gpio8Owner = owner;
++            }
 +        }
 +    }
 +
@@ -324,6 +334,47 @@ index d28fcb3..63d873f 100644
 +    (void)x1eSpmiReadObs(obsv, found, kX1ELpgEnableReg, &en, 1u, &st);
 +    (void)x1eSpmiReadObs(obsv, found, kX1ELpgSyncReg, &sync, 1u, &st);
 +    const uint8_t szClk = r40[1];
++
++    // Mux pm8550 gpio8 (PPID 0x18F) to func1 so the physical backlight pin connects to pm8550_pwm ch3.
++    uint32_t muxGpio8 = 1u;
++    PE_parse_boot_argn("x1e-bl-gpio8-mux", &muxGpio8, sizeof(muxGpio8));
++    if (gpio8Apid >= 0) {
++        uint8_t gPre[7] = {0}, gPost[7] = {0};
++        uint32_t gst = 0;
++        (void)x1eSpmiReadObs(obsv, gpio8Apid, 0x40u, gPre, 4u, &gst);
++        (void)x1eSpmiReadObs(obsv, gpio8Apid, 0x44u, gPre + 4, 3u, &gst);
++        int grc = 0;
++        if (muxGpio8) {
++            const uint64_t gChPhys = kX1ESpmiChnlsPhys + (uint64_t)gpio8Apid * 0x1000ULL;
++            IODeviceMemory *gChMem = IODeviceMemory::withRange(gChPhys, 0x1000ULL);
++            IOMemoryMap *gChMap = gChMem ? gChMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
++            if (gChMem) gChMem->release();
++            if (gChMap) {
++                auto *gCh = reinterpret_cast<volatile uint32_t *>(gChMap->getVirtualAddress());
++                // Preserve power-source (0x41=0x00) and drive-strength (0x43), set output (0x40=0x01),
++                // no-pull (0x42=0x05), func1 source (0x44=0x02), enabled (0x46=0x80).
++                uint8_t mode = 0x01u, vin = 0x00u, pull = 0x05u, outSrc = 0x02u, enBit = 0x80u;
++                grc |= x1eSpmiWriteChnl(gCh, 0, 0x41u, &vin, 1u, &gst);
++                grc |= x1eSpmiWriteChnl(gCh, 0, 0x42u, &pull, 1u, &gst);
++                grc |= x1eSpmiWriteChnl(gCh, 0, 0x44u, &outSrc, 1u, &gst);
++                grc |= x1eSpmiWriteChnl(gCh, 0, 0x40u, &mode, 1u, &gst);
++                grc |= x1eSpmiWriteChnl(gCh, 0, 0x46u, &enBit, 1u, &gst);
++                gChMap->release();
++            } else {
++                grc = -1;
++            }
++        }
++        (void)x1eSpmiReadObs(obsv, gpio8Apid, 0x40u, gPost, 4u, &gst);
++        (void)x1eSpmiReadObs(obsv, gpio8Apid, 0x44u, gPost + 4, 3u, &gst);
++        snprintf(gX1EPmicGpio8Buf, sizeof(gX1EPmicGpio8Buf),
++                 "apid=%d own=%u rc=%d pre=%02x,%02x,%02x,%02x,%02x,%02x,%02x post=%02x,%02x,%02x,%02x,%02x,%02x,%02x",
++                 gpio8Apid, gpio8Owner, grc,
++                 gPre[0], gPre[1], gPre[2], gPre[3], gPre[4], gPre[5], gPre[6],
++                 gPost[0], gPost[1], gPost[2], gPost[3], gPost[4], gPost[5], gPost[6]);
++        IOLog("XnuDisplay: SFA14 PMIC gpio8 mux %s\n", gX1EPmicGpio8Buf);
++    } else {
++        snprintf(gX1EPmicGpio8Buf, sizeof(gX1EPmicGpio8Buf), "ppid=0x18f not found");
++    }
 +
 +    coreMap->release();
 +    cnfgMap->release();
@@ -348,8 +399,11 @@ index d28fcb3..63d873f 100644
 +             "ver=%#x ppid=%#x apid=%d owner=%u type=%#x sub=%#x r40=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x boot=%u/%u",
 +             ver, kX1EPm8550PwmCh3Ppid, found, bestOwner, typ, sub,
 +             r40[0], r40[1], r40[2], r40[3], val[0], val[1], en, sync, bootRaw, gX1EPwmMaxRaw);
-+    if (gX1EDisplay)
++    if (gX1EDisplay) {
 +        gX1EDisplay->setProperty("X1EPmicPwmInit", gX1EPmicInitBuf);
++        if (gX1EPmicGpio8Buf[0])
++            gX1EDisplay->setProperty("X1EPmicGpio8", gX1EPmicGpio8Buf);
++    }
 +    IOLog("XnuDisplay: PMIC LPG PWM ready (%s)\n", gX1EPmicInitBuf);
 +    return true;
 +}
@@ -418,7 +472,7 @@ index d28fcb3..63d873f 100644
  void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
  {
      if (!gX1EBrightnessInited) {
-@@ -1355,6 +1584,14 @@ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
+@@ -1355,6 +1638,14 @@ void x1eEdpEnsureInited(uint16_t *outRaw, uint16_t *outMaxRaw)
              gX1EEdpAuxLock = IOLockAlloc();
          if (gX1EEdpAuxLock)
              IOLockLock(gX1EEdpAuxLock);
@@ -433,7 +487,7 @@ index d28fcb3..63d873f 100644
          IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
          if (edpMem) {
              IOMemoryMap *edpMap = edpMem->map(kIOMapAnywhere | kIOMapInhibitCache);
-@@ -1382,6 +1619,27 @@ int x1eEdpSetRaw(uint16_t raw, bool saveForWake)
+@@ -1382,6 +1673,29 @@ int x1eEdpSetRaw(uint16_t raw, bool saveForWake)
      if (gX1EEdpAuxLock)
          IOLockLock(gX1EEdpAuxLock);
  
@@ -451,6 +505,8 @@ index d28fcb3..63d873f 100644
 +        display->setProperty("X1EOledBrightness", buf);
 +        if (gX1EPmicInitBuf[0])
 +            display->setProperty("X1EPmicPwmInit", gX1EPmicInitBuf);
++        if (gX1EPmicGpio8Buf[0])
++            display->setProperty("X1EPmicGpio8", gX1EPmicGpio8Buf);
 +        if (prc != 0 || ((int32_t)readback - gX1EPmicLastLogRb) >= 25 || (gX1EPmicLastLogRb - (int32_t)readback) >= 25) {
 +            gX1EPmicLastLogRb = (int32_t)readback;
 +            IOLog("XnuDisplay: SFA14 PMIC PWM %s\n", buf);
@@ -461,7 +517,7 @@ index d28fcb3..63d873f 100644
      IODeviceMemory *edpMem = IODeviceMemory::withRange(x1e_dpu::kEdpPhysBase, x1e_dpu::kEdpPhysSize);
      if (!edpMem) {
          if (gX1EEdpAuxLock) IOLockUnlock(gX1EEdpAuxLock);
-@@ -4966,6 +5224,21 @@ bool XnuDisplay::start(IOService *provider)
+@@ -4966,6 +5280,21 @@ bool XnuDisplay::start(IOService *provider)
          IOLog("XnuDisplay: no 32-bit boot framebuffer (base %#lx depth %lu)\n", fVideo.v_baseAddr, fVideo.v_depth);
          return false;
      }
@@ -483,7 +539,7 @@ index d28fcb3..63d873f 100644
      IOMemoryDescriptor *memory = IOMemoryDescriptor::withPhysicalAddress(fVideo.v_baseAddr & ~3UL, fVideo.v_rowBytes * fVideo.v_height,
                                                                           kIODirectionInOut);
      if (memory) {
-@@ -4997,6 +5270,18 @@ bool XnuDisplay::start(IOService *provider)
+@@ -4997,6 +5326,18 @@ bool XnuDisplay::start(IOService *provider)
          fPanelWidth = 3024u;
          fPanelHeight = 1986u;
      }
@@ -502,7 +558,7 @@ index d28fcb3..63d873f 100644
      IOLog("XnuDisplay: notch-mode=%u -> panel %ux%u (phys render %ux%u)\n",
            fNotchMode, fPanelWidth, fPanelHeight, fRenderWidth, fRenderHeight);
      fShadowSize = static_cast<size_t>(fRenderWidth) * static_cast<size_t>(fRenderHeight) * 4u;
-@@ -7766,6 +8051,44 @@ void XnuDisplay::initDpuVsync()
+@@ -7766,6 +8107,44 @@ void XnuDisplay::initDpuVsync()
                    c, cb, intfAct, fetchAct, top, rd(cb + 0x18u), rd(cb + 0x110u));
          }
      }
@@ -547,7 +603,7 @@ index d28fcb3..63d873f 100644
      if (!fDpuVsyncActive) {
          IOLog("XnuDisplay: DPU ver=%#x no live INTF line counter found, beam sync off\n", mdpVer);
          OSSafeReleaseNULL(fDpuMap);
-@@ -10471,7 +10794,7 @@ bool XnuDisplay::createDisplayAttributes()
+@@ -10471,7 +10850,7 @@ bool XnuDisplay::createDisplayAttributes()
          if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
              break;
          if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
