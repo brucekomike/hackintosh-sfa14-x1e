@@ -172,10 +172,39 @@ index c9c57cb..65da4b1 100644
  struct RamFile {
      bool     used;
 diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-index d28fcb3..7827500 100644
+index d28fcb3..e9048f8 100644
 --- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 +++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-@@ -4997,6 +4997,18 @@ bool XnuDisplay::start(IOService *provider)
+@@ -654,6 +654,7 @@ private:
+     uint32_t fRenderScale = 1;
+     uint32_t fRenderWidth = 0, fRenderHeight = 0;
+     uint32_t fPanelWidth = 0, fPanelHeight = 0, fNotchMode = 0;
++    bool fSfa14Native2560 = false;
+     IOLock *fScanoutLock = nullptr;
+     uint32_t *fSwCursor = nullptr;   // cropped premultiplied BGRA cursor (up to 128x128)
+     uint32_t fSwCursorW = 0, fSwCursorH = 0;
+@@ -4966,6 +4967,20 @@ bool XnuDisplay::start(IOService *provider)
+         IOLog("XnuDisplay: no 32-bit boot framebuffer (base %#lx depth %lu)\n", fVideo.v_baseAddr, fVideo.v_depth);
+         return false;
+     }
++    // Acer SFA14-11 native 2560x1600 1:1 unscaled scanout:
++    // UEFI GOP hands off 1360x779 inside the 33.75 MiB carveout at 0xe4800000.
++    // A native 2560x1600x4 framebuffer is 15.625 MiB (stride 10240) and fits twice.
++    uint32_t sfa14Native = 1u;
++    PE_parse_boot_argn("x1e-sfa14-native", &sfa14Native, sizeof(sfa14Native));
++    if (sfa14Native && (fVideo.v_baseAddr & ~3UL) == 0xe4800000UL &&
++        fVideo.v_width == 1360u && fVideo.v_height == 779u) {
++        fVideo.v_width = 2560u;
++        fVideo.v_height = 1600u;
++        fVideo.v_rowBytes = 2560u * 4u;
++        fSfa14Native2560 = true;
++        IOLog("XnuDisplay: SFA14 native 2560x1600 framebuffer enabled (base %#lx row %lu)\n",
++              fVideo.v_baseAddr, fVideo.v_rowBytes);
++    }
+     IOMemoryDescriptor *memory = IOMemoryDescriptor::withPhysicalAddress(fVideo.v_baseAddr & ~3UL, fVideo.v_rowBytes * fVideo.v_height,
+                                                                          kIODirectionInOut);
+     if (memory) {
+@@ -4997,6 +5012,18 @@ bool XnuDisplay::start(IOService *provider)
          fPanelWidth = 3024u;
          fPanelHeight = 1986u;
      }
@@ -194,45 +223,52 @@ index d28fcb3..7827500 100644
      IOLog("XnuDisplay: notch-mode=%u -> panel %ux%u (phys render %ux%u)\n",
            fNotchMode, fPanelWidth, fPanelHeight, fRenderWidth, fRenderHeight);
      fShadowSize = static_cast<size_t>(fRenderWidth) * static_cast<size_t>(fRenderHeight) * 4u;
-@@ -7766,6 +7778,37 @@ void XnuDisplay::initDpuVsync()
+@@ -7766,6 +7793,44 @@ void XnuDisplay::initDpuVsync()
                    c, cb, intfAct, fetchAct, top, rd(cb + 0x18u), rd(cb + 0x110u));
          }
      }
-+    // Acer SFA14-11 full-panel fix: UEFI GOP hands off 1360x779 letterboxed via VIG_0/VIG_1 QSEED3
-+    // into 2560x1466 (out=0x05ba0500) on the 2560x1600 panel, leaving 67 px black bars top & bottom.
-+    // Reprogram VIG_0/VIG_1 OUT_SIZE to 1280x1600 (0x06400500) at OUT_XY y=0 and update QSEED3 phase.
-+    if (!fPanel && fVideo.v_width == 1360u && fVideo.v_height == 779u) {
++    // Acer SFA14-11 native 2560x1600 1:1 unscaled scanout:
++    // Reprogram VIG_0/VIG_1 from GOP 1360x779 QSEED3 letterbox to native 2560x1600 (stride 0x2800),
++    // bypass QSEED3 (scaler[1] = 1 << 14), and flush CTL_0 so macOS renders pixel-exact 1:1.
++    if (!fPanel && fSfa14Native2560) {
 +        const uint32_t lm0Out = rd(0x44000u + 0x04u);
 +        const uint32_t lm1Out = rd(0x45000u + 0x04u);
 +        const uint32_t v0Sz = rd(0x4000u + 0x00u);
 +        const uint32_t v0Out = rd(0x4000u + 0x0Cu);
 +        const uint32_t v0Oxy = rd(0x4000u + 0x10u);
 +        const uint32_t v1Oxy = rd(0x6000u + 0x10u);
-+        uint32_t fullPanel = 1u;
-+        PE_parse_boot_argn("x1e-dpu-fullpanel", &fullPanel, sizeof(fullPanel));
-+        IOLog("XnuDisplay: SFA14 fullpanel=%u before: lm0=%#x lm1=%#x v0_sz=%#x v0_out=%#x v0_oxy=%#x v1_oxy=%#x\n",
-+              fullPanel, lm0Out, lm1Out, v0Sz, v0Out, v0Oxy, v1Oxy);
-+        if (fullPanel && lm0Out == ((1600u << 16) | 1280u) && lm1Out == ((1600u << 16) | 1280u) &&
-+            v0Sz == ((779u << 16) | 680u) && v0Out != ((1600u << 16) | 1280u)) {
-+            const uint32_t src = (779u << 16) | 680u;
-+            const uint32_t dst = (1600u << 16) | 1280u;
++        IOLog("XnuDisplay: SFA14 native2560 before: lm0=%#x lm1=%#x v0_sz=%#x v0_out=%#x v0_oxy=%#x v1_oxy=%#x\n",
++              lm0Out, lm1Out, v0Sz, v0Out, v0Oxy, v1Oxy);
++        if (lm0Out == ((1600u << 16) | 1280u) && lm1Out == ((1600u << 16) | 1280u)) {
++            const uint32_t halfSize = (1600u << 16) | 1280u;
++            const uint32_t fullImg = (1600u << 16) | 2560u;
 +            for (uint32_t part = 0; part < 2u; ++part) {
 +                const uint32_t pipe = part ? 0x6000u : 0x4000u;
-+                fDpuMdp[(pipe + 0x0Cu) / 4u] = dst;
-+                fDpuMdp[(pipe + 0x10u) / 4u] = part * 1280u;
-+                x1e_typec_dp::dpuMirrorScaler(fDpuMdp, pipe, src, dst);
++                fDpuMdp[(pipe + 0x00u) / 4u] = halfSize;        // SSPP_SRC_SIZE
++                fDpuMdp[(pipe + 0x04u) / 4u] = fullImg;         // SSPP_IMG_SIZE
++                fDpuMdp[(pipe + 0x08u) / 4u] = part * 1280u;    // SSPP_SRC_XY
++                fDpuMdp[(pipe + 0x0Cu) / 4u] = halfSize;        // SSPP_OUT_SIZE
++                fDpuMdp[(pipe + 0x10u) / 4u] = part * 1280u;    // SSPP_OUT_XY
++                fDpuMdp[(pipe + 0x24u) / 4u] = 2560u * 4u;      // SSPP_SRC_YSTRIDE0 (0x2800)
++                for (uint32_t c = 0; c < 3u; ++c) {             // SW pixel extension: exact 1:1 rect
++                    fDpuMdp[(pipe + 0x100u + 0x10u * c) / 4u] = 0u;
++                    fDpuMdp[(pipe + 0x104u + 0x10u * c) / 4u] = 0u;
++                    fDpuMdp[(pipe + 0x108u + 0x10u * c) / 4u] = halfSize;
++                }
++                x1e_typec_dp::dpuMirrorScaler(fDpuMdp, pipe, halfSize, halfSize); // bypass QSEED3
 +            }
 +            __asm__ volatile("dsb sy" ::: "memory");
 +            fDpuMdp[(0x15000u + 0x18u) / 4u] = 0x3u | (1u << 6) | (1u << 7) | (1u << 17);
 +            __asm__ volatile("dsb sy" ::: "memory");
-+            IOLog("XnuDisplay: SFA14 fullpanel applied: v0_out=%#x v0_oxy=%#x v1_out=%#x v1_oxy=%#x\n",
-+                  rd(0x4000u + 0x0Cu), rd(0x4000u + 0x10u), rd(0x6000u + 0x0Cu), rd(0x6000u + 0x10u));
++            IOLog("XnuDisplay: SFA14 native2560 applied: v0_sz=%#x v0_img=%#x v0_out=%#x v0_stride=%#x v0_qseed=%#x v1_xy=%#x v1_oxy=%#x\n",
++                  rd(0x4000u + 0x00u), rd(0x4000u + 0x04u), rd(0x4000u + 0x0Cu),
++                  rd(0x4000u + 0x24u), rd(0x4000u + 0xA04u), rd(0x6000u + 0x08u), rd(0x6000u + 0x10u));
 +        }
 +    }
      if (!fDpuVsyncActive) {
          IOLog("XnuDisplay: DPU ver=%#x no live INTF line counter found, beam sync off\n", mdpVer);
          OSSafeReleaseNULL(fDpuMap);
-@@ -10471,7 +10514,7 @@ bool XnuDisplay::createDisplayAttributes()
+@@ -10471,7 +10536,7 @@ bool XnuDisplay::createDisplayAttributes()
          if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
              break;
          if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
