@@ -72,7 +72,9 @@ final class AppState: ObservableObject {
     @Published var cpuGov: String = "—"
     @Published var inputBoostOn: Bool = true
     @Published var cpuClusters: String = "—"
+    @Published var bootPowerStatus: String = "Not configured"
     @Published var powerMessage: String = ""
+    private let powerPlistPath = "/Library/LaunchDaemons/org.sfa14.powerprofile.plist"
 
     func refreshAll() {
         refreshAccount()
@@ -197,6 +199,60 @@ final class AppState: ObservableObject {
         cpuGov = Shell.sysctlRead("debug.x1e_cpufreq_gov")
         inputBoostOn = Shell.sysctlRead("debug.x1e_input_boost") == "1"
         cpuClusters = Shell.sysctlRead("debug.x1e_cpufreq_clusters")
+        if FileManager.default.fileExists(atPath: powerPlistPath) {
+            let (_, out) = Shell.run("/usr/bin/defaults", ["read", powerPlistPath, "Comment"])
+            bootPowerStatus = out.isEmpty ? "Enabled" : out
+        } else {
+            bootPowerStatus = "Not configured (defaults to Performance)"
+        }
+    }
+
+    func saveBootPowerProfile(name: String, gov: Int, boost: Int, khz: Int? = nil) {
+        var sysctlArgs = ["/usr/sbin/sysctl", "-w", "debug.x1e_input_boost=\(boost)", "debug.x1e_cpufreq_gov=\(gov)"]
+        if let khz = khz {
+            sysctlArgs.append("debug.x1e_cpufreq_khz=\(khz)")
+        }
+        let progItems = sysctlArgs.map { "        <string>\($0)</string>" }.joined(separator: "\n")
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>org.sfa14.powerprofile</string>
+            <key>Comment</key>
+            <string>\(name)</string>
+            <key>ProgramArguments</key>
+            <array>
+        \(progItems)
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+        </dict>
+        </plist>
+        """
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("org.sfa14.powerprofile.plist")
+        do {
+            try plist.write(to: tmp, atomically: true, encoding: .utf8)
+        } catch {
+            powerMessage = "Failed to stage plist: \(error.localizedDescription)"
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let cmd = "/usr/bin/install -o root -g wheel -m 644 '\(tmp.path)' '\(powerPlistPath)'"
+        let (rc, out) = Shell.runAdmin(cmd)
+        if rc == 0 {
+            applyPowerPreset(name: "\(name) (saved for boot)", gov: gov, boost: boost, khz: khz)
+        } else {
+            powerMessage = "Failed to install LaunchDaemon: \(out)"
+        }
+    }
+
+    func clearBootPowerProfile() {
+        let (rc, out) = Shell.runAdmin("/bin/rm -f '\(powerPlistPath)'")
+        powerMessage = rc == 0 ? "Boot power profile removed." : "Failed: \(out)"
+        refreshPower()
     }
 
     func applyPowerPreset(name: String, gov: Int, boost: Int, khz: Int? = nil) {
@@ -382,6 +438,19 @@ struct ContentView: View {
                 get: { state.inputBoostOn },
                 set: { state.toggleInputBoost($0) }
             ))
+
+            HStack(spacing: 8) {
+                Button("Set Balanced at Boot") {
+                    state.saveBootPowerProfile(name: "Balanced (DVFS, no boost)", gov: 3, boost: 0)
+                }
+                Button("Set Cool/Quiet at Boot") {
+                    state.saveBootPowerProfile(name: "Cool / Quiet (1.92 GHz)", gov: 0, boost: 0, khz: 1920000)
+                }
+                Button("Clear Boot Profile") {
+                    state.clearBootPowerProfile()
+                }
+            }
+            LabeledContent("At Boot", value: state.bootPowerStatus)
 
             if !state.powerMessage.isEmpty {
                 Text(state.powerMessage).font(.callout).foregroundColor(.accentColor)
