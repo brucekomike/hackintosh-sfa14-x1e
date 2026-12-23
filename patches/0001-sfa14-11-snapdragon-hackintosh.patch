@@ -172,7 +172,7 @@ index c9c57cb..65da4b1 100644
  struct RamFile {
      bool     used;
 diff --git a/tools/stage1-kc/native-display/X1EGopDisplay.cpp b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
-index d28fcb3..83d0882 100644
+index d28fcb3..7827500 100644
 --- a/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 +++ b/tools/stage1-kc/native-display/X1EGopDisplay.cpp
 @@ -4997,6 +4997,18 @@ bool XnuDisplay::start(IOService *provider)
@@ -194,7 +194,45 @@ index d28fcb3..83d0882 100644
      IOLog("XnuDisplay: notch-mode=%u -> panel %ux%u (phys render %ux%u)\n",
            fNotchMode, fPanelWidth, fPanelHeight, fRenderWidth, fRenderHeight);
      fShadowSize = static_cast<size_t>(fRenderWidth) * static_cast<size_t>(fRenderHeight) * 4u;
-@@ -10471,7 +10483,7 @@ bool XnuDisplay::createDisplayAttributes()
+@@ -7766,6 +7778,37 @@ void XnuDisplay::initDpuVsync()
+                   c, cb, intfAct, fetchAct, top, rd(cb + 0x18u), rd(cb + 0x110u));
+         }
+     }
++    // Acer SFA14-11 full-panel fix: UEFI GOP hands off 1360x779 letterboxed via VIG_0/VIG_1 QSEED3
++    // into 2560x1466 (out=0x05ba0500) on the 2560x1600 panel, leaving 67 px black bars top & bottom.
++    // Reprogram VIG_0/VIG_1 OUT_SIZE to 1280x1600 (0x06400500) at OUT_XY y=0 and update QSEED3 phase.
++    if (!fPanel && fVideo.v_width == 1360u && fVideo.v_height == 779u) {
++        const uint32_t lm0Out = rd(0x44000u + 0x04u);
++        const uint32_t lm1Out = rd(0x45000u + 0x04u);
++        const uint32_t v0Sz = rd(0x4000u + 0x00u);
++        const uint32_t v0Out = rd(0x4000u + 0x0Cu);
++        const uint32_t v0Oxy = rd(0x4000u + 0x10u);
++        const uint32_t v1Oxy = rd(0x6000u + 0x10u);
++        uint32_t fullPanel = 1u;
++        PE_parse_boot_argn("x1e-dpu-fullpanel", &fullPanel, sizeof(fullPanel));
++        IOLog("XnuDisplay: SFA14 fullpanel=%u before: lm0=%#x lm1=%#x v0_sz=%#x v0_out=%#x v0_oxy=%#x v1_oxy=%#x\n",
++              fullPanel, lm0Out, lm1Out, v0Sz, v0Out, v0Oxy, v1Oxy);
++        if (fullPanel && lm0Out == ((1600u << 16) | 1280u) && lm1Out == ((1600u << 16) | 1280u) &&
++            v0Sz == ((779u << 16) | 680u) && v0Out != ((1600u << 16) | 1280u)) {
++            const uint32_t src = (779u << 16) | 680u;
++            const uint32_t dst = (1600u << 16) | 1280u;
++            for (uint32_t part = 0; part < 2u; ++part) {
++                const uint32_t pipe = part ? 0x6000u : 0x4000u;
++                fDpuMdp[(pipe + 0x0Cu) / 4u] = dst;
++                fDpuMdp[(pipe + 0x10u) / 4u] = part * 1280u;
++                x1e_typec_dp::dpuMirrorScaler(fDpuMdp, pipe, src, dst);
++            }
++            __asm__ volatile("dsb sy" ::: "memory");
++            fDpuMdp[(0x15000u + 0x18u) / 4u] = 0x3u | (1u << 6) | (1u << 7) | (1u << 17);
++            __asm__ volatile("dsb sy" ::: "memory");
++            IOLog("XnuDisplay: SFA14 fullpanel applied: v0_out=%#x v0_oxy=%#x v1_out=%#x v1_oxy=%#x\n",
++                  rd(0x4000u + 0x0Cu), rd(0x4000u + 0x10u), rd(0x6000u + 0x0Cu), rd(0x6000u + 0x10u));
++        }
++    }
+     if (!fDpuVsyncActive) {
+         IOLog("XnuDisplay: DPU ver=%#x no live INTF line counter found, beam sync off\n", mdpVer);
+         OSSafeReleaseNULL(fDpuMap);
+@@ -10471,7 +10514,7 @@ bool XnuDisplay::createDisplayAttributes()
          if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
              break;
          if (!(attributes->setObject("SupportsPQEOTF", kOSBooleanFalse) && attributes->setObject("ProductAttributes", product) &&
