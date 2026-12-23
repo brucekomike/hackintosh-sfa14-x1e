@@ -69,9 +69,15 @@ final class AppState: ObservableObject {
     @Published var wifiInfo: String = "—"
     @Published var caPrefsInfo: String = "—"
 
+    @Published var cpuGov: String = "—"
+    @Published var inputBoostOn: Bool = true
+    @Published var cpuClusters: String = "—"
+    @Published var powerMessage: String = ""
+
     func refreshAll() {
         refreshAccount()
         refreshDisplay()
+        refreshPower()
         refreshAudio()
         refreshDisk()
         refreshStatus()
@@ -187,6 +193,44 @@ final class AppState: ObservableObject {
         backlightDiagInfo = Shell.ioregValue("X1EBacklightDiag")
     }
 
+    func refreshPower() {
+        cpuGov = Shell.sysctlRead("debug.x1e_cpufreq_gov")
+        inputBoostOn = Shell.sysctlRead("debug.x1e_input_boost") == "1"
+        cpuClusters = Shell.sysctlRead("debug.x1e_cpufreq_clusters")
+    }
+
+    func applyPowerPreset(name: String, gov: Int, boost: Int, c0: Int? = nil, c1: Int? = nil, c2: Int? = nil) {
+        var args = ["-w", "debug.x1e_input_boost=\(boost)", "debug.x1e_cpufreq_gov=\(gov)"]
+        if let c0 = c0, let c1 = c1, let c2 = c2 {
+            args.append("debug.x1e_cpufreq_c0_khz=\(c0)")
+            args.append("debug.x1e_cpufreq_c1_khz=\(c1)")
+            args.append("debug.x1e_cpufreq_c2_khz=\(c2)")
+        }
+        let (rc, out) = Shell.run("/usr/sbin/sysctl", args)
+        powerMessage = rc == 0 ? "Applied preset: \(name)" : "Failed: \(out)"
+        refreshPower()
+    }
+
+    func toggleInputBoost(_ on: Bool) {
+        let (rc, out) = Shell.run("/usr/sbin/sysctl", ["-w", "debug.x1e_input_boost=\(on ? 1 : 0)"])
+        powerMessage = rc == 0 ? "Input boost \(on ? "enabled" : "disabled")." : "Failed: \(out)"
+        refreshPower()
+    }
+
+    func startFullAudio() {
+        let (rc1, out1) = Shell.run("/usr/sbin/sysctl", ["-w", "debug.x1e_adsp_pas=2"])
+        if rc1 != 0 {
+            audioMessage = "ADSP PAS start failed: \(out1)"
+            refreshAudio()
+            return
+        }
+        Thread.sleep(forTimeInterval: 2.0)
+        let (rc2, out2) = Shell.runAdmin("/usr/sbin/sysctl -w debug.x1e_audio_ctrl=50")
+        audioMessage = rc2 == 0 ? "Full audio bring-up triggered (PAS=2 + ctrl=50)." : "ctrl=50 failed: \(out2)"
+        Thread.sleep(forTimeInterval: 2.0)
+        refreshAudio()
+    }
+
     func refreshAudio() {
         audioPluginInstalled = FileManager.default.fileExists(atPath: "/Library/Audio/Plug-Ins/HAL/X1EAudio.driver")
         let (rc, _) = Shell.run("/usr/bin/pgrep", ["-x", "coreaudiod"])
@@ -240,6 +284,8 @@ struct ContentView: View {
                 .tabItem { Label("Password", systemImage: "key.fill") }
             displayTab
                 .tabItem { Label("Display", systemImage: "sun.max.fill") }
+            powerTab
+                .tabItem { Label("Power", systemImage: "bolt.fill") }
             audioTab
                 .tabItem { Label("Audio", systemImage: "speaker.wave.2.fill") }
             diskTab
@@ -248,7 +294,7 @@ struct ContentView: View {
                 .tabItem { Label("Status", systemImage: "info.circle.fill") }
         }
         .padding(16)
-        .frame(minWidth: 560, minHeight: 400)
+        .frame(minWidth: 600, minHeight: 420)
         .onAppear { state.refreshAll() }
     }
 
@@ -312,6 +358,47 @@ struct ContentView: View {
         }
     }
 
+    private var powerTab: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("CPU Power Profiles (X1E SCMI)").font(.headline)
+            Text("Switches live CPU governor and cluster frequencies without rebooting or sudo.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            HStack(spacing: 8) {
+                Button("Performance") {
+                    state.applyPowerPreset(name: "Performance (DVFS + boost)", gov: 3, boost: 1)
+                }
+                Button("Balanced") {
+                    state.applyPowerPreset(name: "Balanced (DVFS, no boost)", gov: 3, boost: 0)
+                }
+                Button("Cool / Quiet") {
+                    state.applyPowerPreset(name: "Cool / Quiet (1.92 GHz cap)", gov: 0, boost: 0, c0: 1920000, c1: 1920000, c2: 1440000)
+                }
+                Button("Power Saver") {
+                    state.applyPowerPreset(name: "Power Saver (1.19 GHz cap)", gov: 0, boost: 0, c0: 1190400, c1: 1190400, c2: 998400)
+                }
+            }
+
+            Toggle("250 ms HID / cursor input boost", isOn: Binding(
+                get: { state.inputBoostOn },
+                set: { state.toggleInputBoost($0) }
+            ))
+
+            if !state.powerMessage.isEmpty {
+                Text(state.powerMessage).font(.callout).foregroundColor(.accentColor)
+            }
+
+            Divider()
+            LabeledContent("Governor", value: state.cpuGov)
+            Text("Clusters: \(state.cpuClusters)")
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+            Button("Refresh") { state.refreshPower() }
+            Spacer()
+        }
+    }
+
     private var audioTab: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Audio & ADSP Status").font(.headline)
@@ -320,7 +407,8 @@ struct ContentView: View {
 
             HStack {
                 Button("Enable & Start coreaudiod") { state.enableCoreAudio() }
-                Button("Run ADSP Survey (mode=1)") { state.runAdspSurvey() }
+                Button("Start Full Audio (PAS=2 + 50)") { state.startFullAudio() }
+                Button("Survey (PAS=1)") { state.runAdspSurvey() }
                 Button("Refresh") { state.refreshAudio() }
             }
 
