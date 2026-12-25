@@ -41,6 +41,11 @@ enum Shell {
         }
         return out.isEmpty ? "not found" : out
     }
+
+    static func isLaunchDaemonLoaded(_ label: String) -> Bool {
+        let (rc, _) = run("/bin/launchctl", ["print", "system/\(label)"])
+        return rc == 0
+    }
 }
 
 final class AppState: ObservableObject {
@@ -57,15 +62,28 @@ final class AppState: ObservableObject {
 
     @Published var audioPluginInstalled: Bool = false
     @Published var coreAudioRunning: Bool = false
+    @Published var audioAutoStartEnabled: Bool = false
+    @Published var audioAutoStartStatus: String = "Not installed"
     @Published var adspStatus: String = "—"
     @Published var audioStatus: String = "—"
     @Published var audioMessage: String = ""
+    private let audioPlistLabel = "org.sfa14.audio"
+    private let audioPlistPath = "/Library/LaunchDaemons/org.sfa14.audio.plist"
 
     @Published var diskPhysical: String = "—"
     @Published var diskContainer: String = "—"
     @Published var diskMessage: String = ""
 
     @Published var batteryInfo: String = "—"
+    @Published var batteryLimitRaw: String = "—"
+    @Published var batteryLimitDecoded: String = "—"
+    @Published var batteryStopPct: Double = 80
+    @Published var batteryPersistEnabled: Bool = false
+    @Published var batteryPersistStatus: String = "Not installed"
+    @Published var batteryLimitMessage: String = ""
+    private let batteryPlistLabel = "org.sfa14.batterylimit"
+    private let batteryPlistPath = "/Library/LaunchDaemons/org.sfa14.batterylimit.plist"
+
     @Published var wifiInfo: String = "—"
     @Published var caPrefsInfo: String = "—"
 
@@ -80,6 +98,7 @@ final class AppState: ObservableObject {
         refreshAccount()
         refreshDisplay()
         refreshPower()
+        refreshBatteryLimit()
         refreshAudio()
         refreshDisk()
         refreshStatus()
@@ -271,6 +290,110 @@ final class AppState: ObservableObject {
         refreshPower()
     }
 
+    static func encodeBatteryLimit(stopPct: Int) -> Int {
+        let stop = max(55, min(100, stopPct))
+        let resume = max(50, stop - 5)
+        return stop * 100 + resume
+    }
+
+    static func decodeBatteryLimit(_ raw: String) -> (stop: Int, resume: Int, encoded: Int)? {
+        guard let val = Int(raw), val >= 100 else { return nil }
+        let stop = val / 100
+        let resume = val % 100
+        guard (50...100).contains(stop), (0...100).contains(resume) else { return nil }
+        return (stop, resume, val)
+    }
+
+    func refreshBatteryLimit() {
+        let raw = Shell.sysctlRead("debug.x1e_batt_limit")
+        batteryLimitRaw = raw
+        if let decoded = Self.decodeBatteryLimit(raw) {
+            batteryLimitDecoded = "\(decoded.stop)% stop / \(decoded.resume)% resume (\(decoded.encoded))"
+            batteryStopPct = Double(max(55, min(100, decoded.stop)))
+        } else if raw == "0" {
+            batteryLimitDecoded = "Unrestricted (0)"
+        } else {
+            batteryLimitDecoded = raw
+        }
+        batteryInfo = Shell.ioregValue("X1EBattery")
+        let installed = FileManager.default.fileExists(atPath: batteryPlistPath)
+        let loaded = installed && Shell.isLaunchDaemonLoaded(batteryPlistLabel)
+        batteryPersistEnabled = installed
+        if installed {
+            let (rc, comment) = Shell.run("/usr/bin/defaults", ["read", batteryPlistPath, "Comment"])
+            let stateText = loaded ? "loaded" : "not loaded"
+            if rc == 0 && !comment.isEmpty {
+                batteryPersistStatus = "Installed (\(stateText)) — \(comment)"
+            } else {
+                batteryPersistStatus = "Installed (\(stateText))"
+            }
+        } else {
+            batteryPersistStatus = "Not installed"
+        }
+    }
+
+    func applyBatteryLimit(stopPct: Int) {
+        let stop = max(55, min(100, stopPct))
+        let resume = max(50, stop - 5)
+        let encoded = Self.encodeBatteryLimit(stopPct: stop)
+        batteryStopPct = Double(stop)
+        let (rc, out) = Shell.run("/usr/sbin/sysctl", ["-w", "debug.x1e_batt_limit=\(encoded)"])
+        batteryLimitMessage = rc == 0
+            ? "Applied battery limit: \(stop)% stop / \(resume)% resume (\(encoded))."
+            : "Failed to set debug.x1e_batt_limit=\(encoded): \(out)"
+        refreshBatteryLimit()
+    }
+
+    func setBatteryLimitPersist(_ enabled: Bool) {
+        if !enabled {
+            let cmd = "(/bin/launchctl bootout system/\(batteryPlistLabel) 2>/dev/null || true) && /bin/rm -f '\(batteryPlistPath)'"
+            let (rc, out) = Shell.runAdmin(cmd)
+            batteryLimitMessage = rc == 0 ? "Battery limit LaunchDaemon removed." : "Failed to remove LaunchDaemon: \(out)"
+            refreshBatteryLimit()
+            return
+        }
+
+        let stop = max(55, min(100, Int(batteryStopPct)))
+        let resume = max(50, stop - 5)
+        let encoded = Self.encodeBatteryLimit(stopPct: stop)
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>\(batteryPlistLabel)</string>
+            <key>Comment</key>
+            <string>\(stop)% stop / \(resume)% resume (\(encoded))</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>/usr/sbin/sysctl</string>
+                <string>-w</string>
+                <string>debug.x1e_batt_limit=\(encoded)</string>
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+        </dict>
+        </plist>
+        """
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("org.sfa14.batterylimit.plist")
+        do {
+            try plist.write(to: tmp, atomically: true, encoding: .utf8)
+        } catch {
+            batteryLimitMessage = "Failed to stage plist: \(error.localizedDescription)"
+            refreshBatteryLimit()
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let cmd = "/bin/cp '\(tmp.path)' '\(batteryPlistPath)' && /usr/sbin/chown root:wheel '\(batteryPlistPath)' && /bin/chmod 644 '\(batteryPlistPath)' && (/bin/launchctl bootout system/\(batteryPlistLabel) 2>/dev/null || true) && /bin/launchctl bootstrap system '\(batteryPlistPath)'"
+        let (rc, out) = Shell.runAdmin(cmd)
+        batteryLimitMessage = rc == 0
+            ? "Persistent battery limit installed & loaded (\(stop)% / \(resume)%, \(encoded))."
+            : "Failed to install LaunchDaemon: \(out)"
+        refreshBatteryLimit()
+    }
+
     func startFullAudio() {
         let (rc1, out1) = Shell.run("/usr/sbin/sysctl", ["-w", "debug.x1e_adsp_pas=2"])
         if rc1 != 0 {
@@ -289,8 +412,57 @@ final class AppState: ObservableObject {
         audioPluginInstalled = FileManager.default.fileExists(atPath: "/Library/Audio/Plug-Ins/HAL/X1EAudio.driver")
         let (rc, _) = Shell.run("/usr/bin/pgrep", ["-x", "coreaudiod"])
         coreAudioRunning = (rc == 0)
+        let installed = FileManager.default.fileExists(atPath: audioPlistPath)
+        let loaded = installed && Shell.isLaunchDaemonLoaded(audioPlistLabel)
+        audioAutoStartEnabled = installed
+        audioAutoStartStatus = installed ? "Installed (\(loaded ? "loaded" : "not loaded"))" : "Not installed"
         adspStatus = Shell.sysctlRead("debug.x1e_adsp_pas_status")
         audioStatus = Shell.sysctlRead("debug.x1e_audio_status")
+    }
+
+    func setAudioAutoStart(_ enabled: Bool) {
+        if !enabled {
+            let cmd = "(/bin/launchctl bootout system/\(audioPlistLabel) 2>/dev/null || true) && /bin/rm -f '\(audioPlistPath)'"
+            let (rc, out) = Shell.runAdmin(cmd)
+            audioMessage = rc == 0 ? "Audio auto-start LaunchDaemon removed." : "Failed to remove LaunchDaemon: \(out)"
+            refreshAudio()
+            return
+        }
+
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>\(audioPlistLabel)</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>/bin/sh</string>
+                <string>-c</string>
+                <string>/usr/sbin/sysctl -w debug.x1e_adsp_pas=2 &amp;&amp; sleep 2 &amp;&amp; /usr/sbin/sysctl -w debug.x1e_audio_ctrl=50</string>
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+        </dict>
+        </plist>
+        """
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("org.sfa14.audio.plist")
+        do {
+            try plist.write(to: tmp, atomically: true, encoding: .utf8)
+        } catch {
+            audioMessage = "Failed to stage plist: \(error.localizedDescription)"
+            refreshAudio()
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let cmd = "/bin/cp '\(tmp.path)' '\(audioPlistPath)' && /usr/sbin/chown root:wheel '\(audioPlistPath)' && /bin/chmod 644 '\(audioPlistPath)' && (/bin/launchctl bootout system/\(audioPlistLabel) 2>/dev/null || true) && /bin/launchctl bootstrap system '\(audioPlistPath)'"
+        let (rc, out) = Shell.runAdmin(cmd)
+        audioMessage = rc == 0
+            ? "Audio auto-start LaunchDaemon installed & loaded."
+            : "Failed to install LaunchDaemon: \(out)"
+        refreshAudio()
     }
 
     func enableCoreAudio() {
@@ -348,7 +520,7 @@ struct ContentView: View {
                 .tabItem { Label("Status", systemImage: "info.circle.fill") }
         }
         .padding(16)
-        .frame(minWidth: 600, minHeight: 420)
+        .frame(minWidth: 640, minHeight: 520)
         .onAppear { state.refreshAll() }
     }
 
@@ -462,6 +634,38 @@ struct ContentView: View {
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)
             Button("Refresh") { state.refreshPower() }
+
+            Divider()
+            Text("Battery Charge Limit").font(.headline)
+            LabeledContent("Current Limit", value: state.batteryLimitDecoded)
+            Text("X1EBattery: \(state.batteryInfo)")
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+
+            HStack {
+                Text("Limit: \(Int(state.batteryStopPct))%").frame(width: 85, alignment: .leading)
+                Slider(value: $state.batteryStopPct, in: 55...100, step: 1)
+                Button("Apply") { state.applyBatteryLimit(stopPct: Int(state.batteryStopPct)) }
+            }
+
+            HStack(spacing: 8) {
+                Button("80% (80/75)") { state.applyBatteryLimit(stopPct: 80) }
+                Button("100% (100/95)") { state.applyBatteryLimit(stopPct: 100) }
+                Button("Refresh") { state.refreshBatteryLimit() }
+            }
+
+            Toggle("Persist at boot (\(Int(state.batteryStopPct))% / \(max(50, Int(state.batteryStopPct) - 5))%)", isOn: Binding(
+                get: { state.batteryPersistEnabled },
+                set: { state.setBatteryLimitPersist($0) }
+            ))
+            LabeledContent("LaunchDaemon", value: state.batteryPersistStatus)
+
+            if !state.batteryLimitMessage.isEmpty {
+                Text(state.batteryLimitMessage)
+                    .font(.callout)
+                    .foregroundColor(.accentColor)
+                    .textSelection(.enabled)
+            }
             Spacer()
         }
     }
@@ -471,6 +675,7 @@ struct ContentView: View {
             Text("Audio & ADSP Status").font(.headline)
             LabeledContent("X1EAudio.driver", value: state.audioPluginInstalled ? "Installed" : "Missing")
             LabeledContent("coreaudiod", value: state.coreAudioRunning ? "Running" : "Stopped / Disabled")
+            LabeledContent("Auto-Start Daemon", value: state.audioAutoStartStatus)
 
             HStack {
                 Button("Enable & Start coreaudiod") { state.enableCoreAudio() }
@@ -478,6 +683,11 @@ struct ContentView: View {
                 Button("Survey (PAS=1)") { state.runAdspSurvey() }
                 Button("Refresh") { state.refreshAudio() }
             }
+
+            Toggle("Audio Auto-Start at Boot (org.sfa14.audio)", isOn: Binding(
+                get: { state.audioAutoStartEnabled },
+                set: { state.setAudioAutoStart($0) }
+            ))
 
             if !state.audioMessage.isEmpty {
                 Text(state.audioMessage).font(.callout).foregroundColor(.accentColor)

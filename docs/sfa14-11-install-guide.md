@@ -134,6 +134,8 @@ Then regenerate GRUB config:
 sudo grub2-mkconfig -o /boot/grub2/grub.cfg
 ```
 
+> **Boot default policy:** Keep **Fedora** as the persistent GRUB default (do **not** configure GRUB to follow/save the last booted OS via `grub2-set-default`), because macOS cannot toggle `grubenv` back to Fedora. Use one-shot `sudo grub2-reboot "macOS (UniXNU / Snapdragon X Elite)" && sudo reboot` from Fedora when booting into macOS.
+
 ---
 
 ## 6. Build & Install Metal GPU Bundles (on Mac)
@@ -213,3 +215,35 @@ All board-specific modifications are tracked cleanly in this repository under `p
   - Writes `CAEnableFramebufferCompression=0`, `CAEnableIOSurfaceCompression=0`, and `CAEnableDeepFramebuffer=0` to both `/Library/Preferences/com.apple.windowserver.plist` and `/Library/Preferences/.GlobalPreferences.plist` (required to avoid black screen on native GPU and `XcmTexture syncToIOSurface` `SIGSEGV` on CPU Metal).
   - Installs ad-hoc signed `x1e-absentd` to `/usr/local/libexec/x1e-absentd`.
   - Copies `/lib/firmware/qcom/x1e80100/ACER/SFA14-11/*` into `/private/var/firmware/qcom/x1e80100/ACER/SFA14-11/`.
+
+---
+
+## 11. Current Status & Open Issues (2026-12-25)
+
+### Working & Verified Persistent on `sfa14-mac`
+- **macOS 27.3 (`26C62`)**, 12 cores, `2560x1600 @ 60 Hz`, `NativeAdrenoMetalV2`, `X1EBacklight`, Wi-Fi (`en0` via `x1e-wpa_supplicant`).
+- **Bluetooth (WCN7850):** `org.x1e.bluetool` (`x1e-bluetool`) + `com.apple.bluetoothd` enabled (`com.apple.BlueTool` disabled); controller `On` (`12:D1:54:E1:00:03`, `BTFW.HAMILTON.2.0.1-00349-WOS_PATCHZ-2`), persists across reboot, sees/pairs devices (`BK-A3454`).
+- **Battery Charge Limit (80%):** `/Library/LaunchDaemons/org.sfa14.batterylimit.plist` sets `debug.x1e_batt_limit=8075` (`lim=80/75`, `ack` incrementing, `pending=0`), persists across reboot.
+- **Power Profile:** `/Library/LaunchDaemons/org.sfa14.powerprofile.plist` (`org.sfa14.powerprofile`).
+- **Tooling:** `apps/SFA14Control` (Battery Charge Limit + Audio Auto-Start toggles) and `scripts/post-install-macos.sh` (`org.sfa14.batterylimit`, `org.sfa14.audio`, `x1e-bluetool`).
+
+### Open Hardware Issues (from live probes & upstream `0002-arm64-dts-qcom-Add-Acer-Swift-SFA14-11.patch`)
+- **USB4 / Thunderbolt 4 (`X1E_USB4=1`):**
+  - Chinese SKU has **1 USB-C / USB4 port** (`connector@0`, `usb_1_ss0` / `0x0A600000`, `SID 0x1420`) routed through a **Parade `PS8830` retimer @ `I2C 0x08`** (`RF_CLK3`, `pm8550_gpios 10` reset, `orientation-gpios = tlmm 121`).
+  - Local Acer `QcUsb4Filter8380.sys` is **v1.0.0.3524** (`0x49B70`, `40,352` B, segs `7744`+`2340` words, SHA-256 `562a71b503a64ba3984ba9d509b7e4c047b271dcdd22480a250efdb89a5174f7`). All 5 pins patched on `sfa14` (`tools/usb4/firmware.py`, `X1EUsb4Fw.h`, `X1EUsb4Upload.h`, `X1EUsb4R1Kernel.h`, `X1EUsb4McuRuntime.h`); KC builds cleanly with `com.x1e.driver.Usb4 v1.0.0`.
+  - All 3 routers (`x1e-usb4=1` P0 `0x15600000`, `x1e-usb4=3` P1 `0x15700000`, `x1e-usb4=4` P2 `0x15500000`) boot, attach SMMU, start NHI (`tx/rx=31`), and enumerate adapters `1..7` with `err=0`, **but all report `hp=0/0`, `conn=0`, `l0=00000000`** with a Thunderbolt 3 dock. Next step: `PS8830` retimer / Type-C PD (`x1e-typec-pan`) coordination on `Port 0` (`x1e-usb4=1`).
+- **USB / Internal Camera (`usb_2` @ `0x0A200000`, `1bcf:28c4`):**
+  - USB2-only behind `eusb9_repeater` @ `i2c5:0x4b` (`gpio7` reset).
+  - `X1EUsbXhci.cpp`'s `busNum` handoff table uses Yoga `83ED` indices and collides with `X1E_USB4_HANDOFF` (`usb-host1` disappears under `x1e-usb4=1`); `usb-host0` stays unmatched even under `x1e-usb4=4`.
+- **HDMI (`card1-HDMI-A-1`):**
+  - `mdss_dp2` + `usb_1_ss2_qmpphy` (4 DP lanes, no USB3) → autonomous **`asl-tek,cs5263`** DP-to-HDMI bridge (HPD `gpio126`, `function = "usb2_dp"`). No I2C control needed in Linux; requires `mdss_dp2` wiring in macOS.
+- **3.5mm Headphone Jack (`WCD9385`):**
+  - Not implemented in `X1EAudioEngine.h` (`swr0`/`swr2` speakers only). Full topology & porting notes in [wcd9385-jack-notes.md](wcd9385-jack-notes.md).
+- **Audio Auto-Start & `coreaudiod`:**
+  - Install `org.sfa14.audio.plist` (via rebuilt `SFA14Control.app` or `post-install-macos.sh`) on `sfa14-mac` to auto-run `debug.x1e_adsp_pas=2 && sleep 2 && debug.x1e_audio_ctrl=50` at boot and verify whether idle `coreaudiod` high CPU/RAM (~44% / 2.5 GB) disappears.
+- **Known Architectural / Toolchain Limits:**
+  - **No hardware virtualization** (`kern.hv_support` absent; Gunyah holds EL2, XNU runs at EL1).
+  - **No safe in-place macOS OTA** (static trustcache + KC tied to IPSW).
+  - **Initial install / full OS upgrade requires an Apple Silicon Mac** (`tart`, `hdiutil`/`diskutil`, `xcrun`/`codesign`); daily kernel/kext/ESP updates run on Fedora.
+  - **GRUB policy:** Keep Fedora as persistent default; use one-shot `sudo grub2-reboot "macOS (UniXNU / Snapdragon X Elite)" && sudo reboot`.
+  - **Other:** Sleep disabled (`machdep.x1e_sleep: enable=0`), no EC fan control (`debug.x1e_ec_fan: 0`), Realtek fingerprint (`3274:9003`) unsupported in macOS.
