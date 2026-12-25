@@ -1,0 +1,16 @@
+diff --git a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp b/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
+--- a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
++++ b/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
+@@ -59,9 +59,9 @@ struct X1EDwc3Desc {
+ };
+ 
+ static constexpr X1EDwc3Desc kControllers[] = {
+-    { "usb-host0", 0x0A200000ULL, 1, 0x14E0u },
+-    { "usb-host1", 0x0A400000ULL, 2, 0x1400u },
+-    { "usb-host2", 0x0A600000ULL, 3, 0x1420u },
++    { "usb-host0", 0x0A200000ULL, 1, 0x14E0u }, // usb_2 (USB2-only camera, eusb9_repeater)
++    { "usb-host1", 0x0A600000ULL, 2, 0x1420u }, // usb_1_ss0 (USB-C / USB4 Port 0; matches kReservedBus=2)
++    { "usb-host2", 0x0A400000ULL, 3, 0x1400u }, // usb_mp (USB-A ports, eusb3/eusb6 repeaters)
+ };
+ #if X1E_USB4_HANDOFF
+ // 在创建守护线程和 nub 之前确定，本次启动内不再释放。

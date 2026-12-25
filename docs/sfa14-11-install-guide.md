@@ -218,32 +218,31 @@ All board-specific modifications are tracked cleanly in this repository under `p
 
 ---
 
-## 11. Current Status & Open Issues (2026-12-25)
+## 11. Current Status & Open Issues (2026-12-26)
 
 ### Working & Verified Persistent on `sfa14-mac`
 - **macOS 27.3 (`26C62`)**, 12 cores, `2560x1600 @ 60 Hz`, `NativeAdrenoMetalV2`, `X1EBacklight`, Wi-Fi (`en0` via `x1e-wpa_supplicant`).
-- **Bluetooth (WCN7850):** `org.x1e.bluetool` (`x1e-bluetool`) + `com.apple.bluetoothd` enabled (`com.apple.BlueTool` disabled); controller `On` (`12:D1:54:E1:00:03`, `BTFW.HAMILTON.2.0.1-00349-WOS_PATCHZ-2`), persists across reboot, sees/pairs devices (`BK-A3454`).
-- **Battery Charge Limit (80%):** `/Library/LaunchDaemons/org.sfa14.batterylimit.plist` sets `debug.x1e_batt_limit=8075` (`lim=80/75`, `ack` incrementing, `pending=0`), persists across reboot.
-- **Power Profile:** `/Library/LaunchDaemons/org.sfa14.powerprofile.plist` (`org.sfa14.powerprofile`).
-- **Tooling:** `apps/SFA14Control` (Battery Charge Limit + Audio Auto-Start toggles) and `scripts/post-install-macos.sh` (`org.sfa14.batterylimit`, `org.sfa14.audio`, `x1e-bluetool`).
+- **USB-A Ports & External USB 3.0 Storage (`0x0A400000`, `usb_mp`):** Fixed with patches `0004` (align `kControllers[]` so `usb-host1` = `0x0A600000` / `bus 2` and `usb-host2` = `0x0A400000` / `bus 3`), `0005` (multi-port `regWrite32` U3-suspend block & `usbU3GuardianThread` for 4-port `usb_mp`), and `0006` (`X1EHubResume::child()` root ports `1..8`). Both internal Genesys hubs (`05e3:0610` USB 2.1 + `05e3:0626` USB 3.1) and external USB 3.0 disks (`/dev/disk3`) enumerate and mount cleanly.
+- **Audio Auto-Start (`org.sfa14.audio.plist`):** Installed on `sfa14-mac`; 4× WSA8845 speakers + VA DMIC auto-start at boot (`st=70 err=0 gpr(st=0x0)`).
+- **Bluetooth (WCN7850):** `org.x1e.bluetool` (`x1e-bluetool`) + `com.apple.bluetoothd` enabled (`com.apple.BlueTool` disabled); controller `On` (`12:D1:54:E1:00:03`), persists across reboot, pairs/connects A2DP headphones.
+- **Battery Charge Limit (80%):** `/Library/LaunchDaemons/org.sfa14.batterylimit.plist` sets `debug.x1e_batt_limit=8075`, persists across reboot.
+- **Power Profile & Control App:** `/Library/LaunchDaemons/org.sfa14.powerprofile.plist` and `SFA14 Control` v1.1.0 (`/Applications/SFA14 Control.app`).
 
-### Open Hardware Issues (from live probes & upstream `0002-arm64-dts-qcom-Add-Acer-Swift-SFA14-11.patch`)
-- **USB4 / Thunderbolt 4 (`X1E_USB4=1`):**
-  - Chinese SKU has **1 USB-C / USB4 port** (`connector@0`, `usb_1_ss0` / `0x0A600000`, `SID 0x1420`) routed through a **Parade `PS8830` retimer @ `I2C 0x08`** (`RF_CLK3`, `pm8550_gpios 10` reset, `orientation-gpios = tlmm 121`).
-  - Local Acer `QcUsb4Filter8380.sys` is **v1.0.0.3524** (`0x49B70`, `40,352` B, segs `7744`+`2340` words, SHA-256 `562a71b503a64ba3984ba9d509b7e4c047b271dcdd22480a250efdb89a5174f7`). All 5 pins patched on `sfa14` (`tools/usb4/firmware.py`, `X1EUsb4Fw.h`, `X1EUsb4Upload.h`, `X1EUsb4R1Kernel.h`, `X1EUsb4McuRuntime.h`); KC builds cleanly with `com.x1e.driver.Usb4 v1.0.0`.
-  - All 3 routers (`x1e-usb4=1` P0 `0x15600000`, `x1e-usb4=3` P1 `0x15700000`, `x1e-usb4=4` P2 `0x15500000`) boot, attach SMMU, start NHI (`tx/rx=31`), and enumerate adapters `1..7` with `err=0`, **but all report `hp=0/0`, `conn=0`, `l0=00000000`** with a Thunderbolt 3 dock. Next step: `PS8830` retimer / Type-C PD (`x1e-typec-pan`) coordination on `Port 0` (`x1e-usb4=1`).
-- **USB / Internal Camera (`usb_2` @ `0x0A200000`, `1bcf:28c4`):**
-  - USB2-only behind `eusb9_repeater` @ `i2c5:0x4b` (`gpio7` reset).
-  - `X1EUsbXhci.cpp`'s `busNum` handoff table uses Yoga `83ED` indices and collides with `X1E_USB4_HANDOFF` (`usb-host1` disappears under `x1e-usb4=1`); `usb-host0` stays unmatched even under `x1e-usb4=4`.
-- **HDMI (`card1-HDMI-A-1`):**
-  - `mdss_dp2` + `usb_1_ss2_qmpphy` (4 DP lanes, no USB3) → autonomous **`asl-tek,cs5263`** DP-to-HDMI bridge (HPD `gpio126`, `function = "usb2_dp"`). No I2C control needed in Linux; requires `mdss_dp2` wiring in macOS.
-- **3.5mm Headphone Jack (`WCD9385`):**
-  - Not implemented in `X1EAudioEngine.h` (`swr0`/`swr2` speakers only). Full topology & porting notes in [wcd9385-jack-notes.md](wcd9385-jack-notes.md).
-- **Audio Auto-Start & `coreaudiod`:**
-  - Install `org.sfa14.audio.plist` (via rebuilt `SFA14Control.app` or `post-install-macos.sh`) on `sfa14-mac` to auto-run `debug.x1e_adsp_pas=2 && sleep 2 && debug.x1e_audio_ctrl=50` at boot and verify whether idle `coreaudiod` high CPU/RAM (~44% / 2.5 GB) disappears.
+### Open / WIP Hardware Issues
+- **3.5mm Headphone Jack (`WCD9385`, High Priority):**
+  - Not implemented in `X1EAudioEngine.h` (`swr0`/`swr2` speakers only). Topology IDs extracted from `/lib/firmware/qcom/x1e80100/X1E80100-ACER-SWIFT-14-tplg.bin.xz`: `RX_CODEC_DMA_RX_0` (`0x4007`), `TX_CODEC_DMA_TX_3` (`0x4019`). Full porting notes in [wcd9385-jack-notes.md](wcd9385-jack-notes.md).
+- **USB4 / Thunderbolt (`X1E_USB4=1`, Medium Priority):**
+  - Chinese SKU has **1 USB-C / USB4 port** (`connector@0`, `usb_1_ss0` / `0x0A600000`, `SID 0x1420`) behind a **Parade `PS8830` retimer @ `i2c3:0x08`**.
+  - With patch `0004`, `X1EUsbManager` reports `X1EUsb4XhciReserved = Yes` and PMIC GLINK Type-C PAN (`debug.x1e_typec_pan=1`) detects TB3 dock attach/detach (`p0: o=0,m=1` ↔ `o=2,m=0`). However, `X1EUsb4` does not yet program `PS8830` into USB4/TBT3 mode (`hp=0/0`, `conn=0`), and mainline Linux DTS does not enable X1E80100 USB4 NHI yet either. Boot without `x1e-usb4=1` for normal USB-C 3.x host mode.
+- **HDMI (`card1-HDMI-A-1`, Low Priority):**
+  - `mdss_dp2` + `usb_1_ss2_qmpphy` → autonomous `asl-tek,cs5263` DP-to-HDMI bridge (HPD `gpio126`). Requires `mdss_dp2` wiring in macOS.
+- **Internal Webcam (`usb_2` @ `0x0A200000`, `1bcf:28c4`, Low Priority):**
+  - Publishes `usb-host0` nub (`ports=1`, `snpsid=0x5533330a`, `CCS=1`), but `AppleUSBXHCI` leaves `cmd=0 dcbaap=0` and detaches on the 1-port USB2-only controller.
+- **Wi-Fi Auto-Connect Note:**
+  - With `x1e-wifi-aj=0` and an empty `/usr/local/etc/x1e-wifi/wpa_supplicant.conf`, Wi-Fi waits for manual join via System Settings (99-channel scans take ~3s). Adding a `network={ ssid=... psk=... }` block to `wpa_supplicant.conf` (`chmod 600`) enables instant boot-time auto-connect.
 - **Known Architectural / Toolchain Limits:**
   - **No hardware virtualization** (`kern.hv_support` absent; Gunyah holds EL2, XNU runs at EL1).
   - **No safe in-place macOS OTA** (static trustcache + KC tied to IPSW).
   - **Initial install / full OS upgrade requires an Apple Silicon Mac** (`tart`, `hdiutil`/`diskutil`, `xcrun`/`codesign`); daily kernel/kext/ESP updates run on Fedora.
-  - **GRUB policy:** Keep Fedora as persistent default; use one-shot `sudo grub2-reboot "macOS (UniXNU / Snapdragon X Elite)" && sudo reboot`.
-  - **Other:** Sleep disabled (`machdep.x1e_sleep: enable=0`), no EC fan control (`debug.x1e_ec_fan: 0`), Realtek fingerprint (`3274:9003`) unsupported in macOS.
+  - **GRUB policy:** Keep Fedora as persistent default; set `default` + `timeout = 3` in `unixnu.toml` and use one-shot `sudo grub2-reboot "macOS (UniXNU / Snapdragon X Elite)" && sudo reboot` for hands-free Fedora → macOS boots.
+  - **Other:** Sleep disabled (`machdep.x1e_sleep: enable=0`), Realtek fingerprint (`3274:9003`) unsupported in macOS.

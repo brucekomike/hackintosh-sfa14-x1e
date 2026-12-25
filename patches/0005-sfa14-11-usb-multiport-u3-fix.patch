@@ -1,0 +1,115 @@
+diff --git a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp b/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
+--- a/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
++++ b/tools/stage1-kc/native-usb/X1EUsbXhci.cpp
+@@ -330,7 +330,8 @@
+     IOMemoryMap *maps[3] = { nullptr, nullptr, nullptr };
+     volatile uint32_t *bases[3] = { nullptr, nullptr, nullptr };
+     uint32_t capLens[3] = { 0, 0, 0 };
+-    uint32_t usb2ResumeCountdown[3] = { 0, 0, 0 };
++    uint32_t maxPortsArr[3] = { 0, 0, 0 };
++    uint32_t usb2ResumeCountdown[3][8] = {};
+     uint32_t wakeLogs = 0;
+ 
+     for (uint32_t i = 0; i < 3u; i++) {
+@@ -347,6 +348,9 @@
+         maps[i] = m;
+         bases[i] = reinterpret_cast<volatile uint32_t *>(m->getVirtualAddress());
+         capLens[i] = mmioRead32(bases[i], 0x00u) & 0xffu;
++        uint32_t mp = (mmioRead32(bases[i], 0x04u) >> 24) & 0xffu;
++        if (mp > 8u) mp = 8u;
++        maxPortsArr[i] = mp;
+     }
+ 
+     for (;;) {
+@@ -355,46 +359,49 @@
+             if (!base || capLens[i] < 0x20u) continue;
+             uint32_t cmd = mmioRead32(base, capLens[i] + 0x00u);
+             if (!(cmd & 1u)) {
+-                usb2ResumeCountdown[i] = 0;
++                for (uint32_t p = 0; p < maxPortsArr[i]; p++)
++                    usb2ResumeCountdown[i][p] = 0;
+                 continue; // controller halted / resetting
+             }
+ 
+-            // Port 1 (USB2): handle 2-phase Resume (PLS=15 -> 20ms -> PLS=0)
+-            uint32_t p1Off = capLens[i] + 0x400u;
+-            uint32_t p1 = mmioRead32(base, p1Off);
+-            uint32_t p1Pls = (p1 >> 5) & 0xfu;
+-            if (usb2ResumeCountdown[i] > 0) {
+-                if (--usb2ResumeCountdown[i] == 0) {
+-                    if ((p1 & 3u) == 3u && p1Pls == 15u) {
+-                        uint32_t wr0 = (p1 & 0x0E000200u) | (1u << 16); // LWS=1, PLS=0 (U0)
+-                        mmioWrite32(base, p1Off, wr0);
++            for (uint32_t p = 0; p < maxPortsArr[i]; p++) {
++                uint32_t pOff = capLens[i] + 0x400u + p * 0x10u;
++                uint32_t psc = mmioRead32(base, pOff);
++                uint32_t pls = (psc >> 5) & 0xfu;
++                uint32_t spd = (psc >> 10) & 0xfu;
++                if (usb2ResumeCountdown[i][p] > 0) {
++                    if (--usb2ResumeCountdown[i][p] == 0) {
++                        if ((psc & 3u) == 3u && pls == 15u) {
++                            uint32_t wr0 = (psc & 0x0E000200u) | (1u << 16); // LWS=1, PLS=0 (U0)
++                            mmioWrite32(base, pOff, wr0);
++                            if (wakeLogs < 24u) {
++                                wakeLogs++;
++                                IOLog("[x1e-usb] U3-WAKE %s port[%u](USB2) -> U0 (after=%#x)\n",
++                                      kControllers[i].name, p + 1u, mmioRead32(base, pOff));
++                            }
++                        }
++                    }
++                } else if ((psc & 3u) == 3u && pls == 3u) {
++                    if (spd >= 4u) {
++                        // USB3 SuperSpeed: direct LWS=1, PLS=0 (U0)
++                        uint32_t wr0 = (psc & 0x0E000200u) | (1u << 16);
++                        mmioWrite32(base, pOff, wr0);
+                         if (wakeLogs < 24u) {
+                             wakeLogs++;
+-                            IOLog("[x1e-usb] U3-WAKE %s port[1](USB2) -> U0 (after=%#x)\n",
+-                                  kControllers[i].name, mmioRead32(base, p1Off));
++                            IOLog("[x1e-usb] U3-WAKE %s port[%u](USB3) PLS=3 -> U0 (after=%#x)\n",
++                                  kControllers[i].name, p + 1u, mmioRead32(base, pOff));
+                         }
++                    } else {
++                        // USB2: 2-phase Resume (PLS=15 -> 20ms -> PLS=0)
++                        uint32_t wr15 = (psc & 0x0E000200u) | (1u << 16) | (15u << 5);
++                        mmioWrite32(base, pOff, wr15);
++                        usb2ResumeCountdown[i][p] = 4u;
++                        if (wakeLogs < 24u) {
++                            wakeLogs++;
++                            IOLog("[x1e-usb] U3-WAKE %s port[%u](USB2) PLS=3 -> Resume(15)\n",
++                                  kControllers[i].name, p + 1u);
++                        }
+                     }
+-                }
+-            } else if ((p1 & 3u) == 3u && p1Pls == 3u) {
+-                uint32_t wr15 = (p1 & 0x0E000200u) | (1u << 16) | (15u << 5); // LWS=1, PLS=15 (Resume)
+-                mmioWrite32(base, p1Off, wr15);
+-                usb2ResumeCountdown[i] = 4u; // 4 * 5ms = 20ms USB2 resume signaling
+-                if (wakeLogs < 24u) {
+-                    wakeLogs++;
+-                    IOLog("[x1e-usb] U3-WAKE %s port[1](USB2) PLS=3 -> Resume(15)\n", kControllers[i].name);
+-                }
+-            }
+-
+-            // Port 2 (USB3): direct LWS=1, PLS=0 (U0)
+-            uint32_t p2Off = capLens[i] + 0x410u;
+-            uint32_t p2 = mmioRead32(base, p2Off);
+-            if ((p2 & 3u) == 3u && (((p2 >> 5) & 0xfu) == 3u)) {
+-                uint32_t wr0 = (p2 & 0x0E000200u) | (1u << 16); // LWS=1, PLS=0 (U0)
+-                mmioWrite32(base, p2Off, wr0);
+-                if (wakeLogs < 24u) {
+-                    wakeLogs++;
+-                    IOLog("[x1e-usb] U3-WAKE %s port[2](USB3) PLS=3 -> U0 (after=%#x)\n",
+-                          kControllers[i].name, mmioRead32(base, p2Off));
+                 }
+             }
+         }
+@@ -1241,7 +1248,7 @@
+     {
+         uint32_t orig = value;
+         uint32_t regOff = static_cast<uint32_t>((base + offset) & 0x7fffu);
+-        bool isPortSc = (regOff == 0x420u || regOff == 0x430u);
++        bool isPortSc = (regOff >= 0x420u && regOff < 0x4A0u && ((regOff - 0x420u) & 0xFu) == 0u);
+         if (regOff == 0x20u) {
+             // USBCMD: clear EU3S (bit 10)
+             value &= ~(1u << 10);

@@ -10,6 +10,9 @@ TARGET="${1:-$HOME/Snapdragon-Hackintosh}"
 
 PATCH1="$REPO_ROOT/patches/0001-sfa14-11-snapdragon-hackintosh.patch"
 PATCH2="$REPO_ROOT/patches/0002-armcpu-irq-init-order.patch"
+PATCH4="$REPO_ROOT/patches/0004-sfa14-11-usb-usb4-bus-mapping.patch"
+PATCH5="$REPO_ROOT/patches/0005-sfa14-11-usb-multiport-u3-fix.patch"
+PATCH6="$REPO_ROOT/patches/0006-sfa14-11-usb-hub-resume-multiport.patch"
 
 echo "==> Checking base commit in $TARGET"
 git -C "$TARGET" rev-parse --short HEAD
@@ -22,6 +25,39 @@ elif git -C "$TARGET" apply --reverse --check "$PATCH1" 2>/dev/null; then
   echo "    Already applied (skipping)."
 else
   echo "ERROR: $PATCH1 does not apply cleanly to $TARGET" >&2
+  exit 1
+fi
+
+echo "==> Applying $(basename "$PATCH4")..."
+if git -C "$TARGET" apply --check "$PATCH4" 2>/dev/null; then
+  git -C "$TARGET" apply "$PATCH4"
+  echo "    Applied cleanly."
+elif git -C "$TARGET" apply --reverse --check "$PATCH4" 2>/dev/null; then
+  echo "    Already applied (skipping)."
+else
+  echo "ERROR: $PATCH4 does not apply cleanly to $TARGET" >&2
+  exit 1
+fi
+
+echo "==> Applying $(basename "$PATCH5")..."
+if git -C "$TARGET" apply --check "$PATCH5" 2>/dev/null; then
+  git -C "$TARGET" apply "$PATCH5"
+  echo "    Applied cleanly."
+elif git -C "$TARGET" apply --reverse --check "$PATCH5" 2>/dev/null; then
+  echo "    Already applied (skipping)."
+else
+  echo "ERROR: $PATCH5 does not apply cleanly to $TARGET" >&2
+  exit 1
+fi
+
+echo "==> Applying $(basename "$PATCH6")..."
+if git -C "$TARGET" apply --check "$PATCH6" 2>/dev/null; then
+  git -C "$TARGET" apply "$PATCH6"
+  echo "    Applied cleanly."
+elif git -C "$TARGET" apply --reverse --check "$PATCH6" 2>/dev/null; then
+  echo "    Already applied (skipping)."
+else
+  echo "ERROR: $PATCH6 does not apply cleanly to $TARGET" >&2
   exit 1
 fi
 

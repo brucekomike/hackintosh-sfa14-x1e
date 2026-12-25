@@ -1,0 +1,16 @@
+diff --git a/tools/stage1-kc/native-usb/X1EHubResume.hpp b/tools/stage1-kc/native-usb/X1EHubResume.hpp
+--- a/tools/stage1-kc/native-usb/X1EHubResume.hpp
++++ b/tools/stage1-kc/native-usb/X1EHubResume.hpp
+@@ -14,8 +14,10 @@ static constexpr bool active(bool ss, uint16_t s)
+ }
+ static constexpr bool child(uint32_t root, uint32_t loc, uint32_t p, bool ss)
+ {
+-    return (root >> 24) >= 1u && (root >> 24) <= 3u && p >= 1u && p <= 15u &&
+-           (root & 0xffffffu) == (ss ? 0x200000u : 0x100000u) && loc == (root | (p << 16));
++    (void)ss;
++    const uint32_t rootPort = (root >> 20) & 0xfu;
++    return (root >> 24) >= 1u && (root >> 24) <= 3u && rootPort >= 1u && rootPort <= 8u &&
++           (root & 0x0fffffu) == 0u && p >= 1u && p <= 15u && loc == (root | (p << 16));
+ }
+ static uint32_t reports;
+ 
