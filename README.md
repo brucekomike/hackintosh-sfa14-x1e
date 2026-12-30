@@ -28,6 +28,7 @@ Built as a clean patchset and tooling layer on top of **[sqlsec/Snapdragon-Hacki
 | **Sleep / Suspend** | `machdep.x1e_sleep` | **Unsupported** | Disabled (`enable=0`) |
 | **Fingerprint Reader** | Realtek USB2.0 MoC (`3274:9003`) | **Unsupported (macOS)** | Enumerates on USB2 hub; works on Fedora (`libfprint`), no macOS driver |
 | **Hardware Virtualization** | EL2 / `kern.hv_support` | **Unsupported** | Gunyah holds EL2; XNU runs at EL1 |
+| **Network Filesystems (SMB / WebDAV)** | `smbfs.kext` / `webdav_fs.kext` | **Missing in KC** | Userland tools exist, but `smbfs.kext` (+ `Compression`/`triggers`) and `webdav_fs.kext` are unloaded; use RustDesk/`scp`/userland clients ([notes](docs/network-filesystems.md)) |
 
 ## Repository Layout
 
@@ -47,6 +48,7 @@ Built as a clean patchset and tooling layer on top of **[sqlsec/Snapdragon-Hacki
 - [docs/wcd9385-jack-notes.md](docs/wcd9385-jack-notes.md) — WCD9385 3.5mm jack topology & porting notes
 - [docs/hardware-inventory.md](docs/hardware-inventory.md) — Raw probed hardware & partition inventory
 - [docs/feasibility-and-alternatives.md](docs/feasibility-and-alternatives.md) — Architecture and porting analysis
+- [docs/network-filesystems.md](docs/network-filesystems.md) — SMB / WebDAV kernel extension gaps on `sfa14-mac` and workarounds
 
 ## Quick Workflow
 
